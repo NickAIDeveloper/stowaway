@@ -1,0 +1,296 @@
+[
+  {
+    "counter": "tiktoken/o200k_base",
+    "log": {
+      "raw log": {
+        "tokens": 114591,
+        "facts": 44,
+        "of": 44
+      },
+      "tail, same size": {
+        "tokens": 1285,
+        "facts": 0,
+        "of": 44
+      },
+      "head and tail, same size": {
+        "tokens": 1245,
+        "facts": 0,
+        "of": 44
+      },
+      "grep error lines": {
+        "tokens": 3226,
+        "facts": 36,
+        "of": 44
+      },
+      "grep error lines, plus one after": {
+        "tokens": 6923,
+        "facts": 44,
+        "of": 44
+      },
+      "stowaway digest": {
+        "tokens": 1296,
+        "facts": 44,
+        "of": 44
+      }
+    },
+    "project": {
+      "every text file": {
+        "tokens": 106219,
+        "couplings": 18,
+        "of": 18
+      },
+      "edited file plus the types it names": {
+        "tokens": 1690,
+        "couplings": 3,
+        "of": 18
+      },
+      "every script using those types": {
+        "tokens": 9365,
+        "couplings": 18,
+        "of": 18
+      },
+      "stowaway slice": {
+        "tokens": 3984,
+        "couplings": 18,
+        "of": 18
+      }
+    },
+    "handoff": {
+      "full state each round": {
+        "tokens": 34360,
+        "verified": null
+      },
+      "full state, compact JSON": {
+        "tokens": 27611,
+        "verified": null
+      },
+      "stowaway envelopes, pointers opened once": {
+        "tokens": 3798,
+        "verified": 12,
+        "of": 12
+      }
+    },
+    "session": {
+      "calls": 26,
+      "before": {
+        "input_tokens": 3530642,
+        "dollars": 2.0068
+      },
+      "careful": {
+        "input_tokens": 761683,
+        "dollars": 0.4507
+      },
+      "cost_reduction_vs_careful": 0.6999,
+      "after": {
+        "input_tokens": 235251,
+        "dollars": 0.1353
+      },
+      "token_reduction": 0.9334,
+      "cost_reduction": 0.9326
+    },
+    "cache": {
+      "renders": 24,
+      "tokens": 1343,
+      "shared_prefix_before": 0.0133,
+      "shared_prefix_after": 0.9709,
+      "price_multiplier_before": 0.99,
+      "price_multiplier_after": 0.2718
+    },
+    "team": {
+      "sessions": 59,
+      "bots": 7,
+      "calls": 154,
+      "input_tokens_before": 2423750,
+      "input_tokens_after": 530747,
+      "dollars_before": 1.6254,
+      "dollars_after": 0.3569,
+      "reduction": 0.7805,
+      "trimmed_dollars_before": 0.7061,
+      "trimmed_dollars_after": 0.3469,
+      "trimmed_reduction": 0.5086,
+      "fixes": {
+        "raw-logs": 0.9118,
+        "duplicates": 0.2186,
+        "empty-wakes": 0.0686,
+        "prefix-busts": 0.0552,
+        "relay-bloat": 0.0074,
+        "filler": 0.0068
+      },
+      "builder_share_by_reader": 0.1798,
+      "builder_share_by_sender": 0.6465,
+      "sensitivity": {
+        "cache never expires, pointers opened 0%": 0.7915,
+        "cache never expires, pointers opened 50%": 0.784,
+        "cache never expires, pointers opened 100%": 0.7795,
+        "5 minute cache, pointers opened 0%": 0.7879,
+        "5 minute cache, pointers opened 50%": 0.7805,
+        "5 minute cache, pointers opened 100%": 0.7759,
+        "cache never survives, pointers opened 0%": 0.7804,
+        "cache never survives, pointers opened 50%": 0.7779,
+        "cache never survives, pointers opened 100%": 0.767
+      }
+    },
+    "surface": {
+      "tools": 72,
+      "tokens": 16141,
+      "deferred": 68,
+      "pin_all": 0.16141,
+      "defer_all": 0.05874,
+      "chosen": 0.04638,
+      "reduction": 0.7127,
+      "reduction_vs_defer_all": 0.2105
+    },
+    "refusals": {
+      "evict 3,000 tokens under a 40,000-token suffix": "needs 40.9 more calls to pay back",
+      "point to a 600-token body, 90% likely to be opened": "ship: ship 900, point 14,532",
+      "delegate a two-call lookup": "inline: inline 5,988, delegated 12,212"
+    }
+  },
+  {
+    "counter": "estimate",
+    "log": {
+      "raw log": {
+        "tokens": 110325,
+        "facts": 44,
+        "of": 44
+      },
+      "tail, same size": {
+        "tokens": 1267,
+        "facts": 0,
+        "of": 44
+      },
+      "head and tail, same size": {
+        "tokens": 1273,
+        "facts": 0,
+        "of": 44
+      },
+      "grep error lines": {
+        "tokens": 3299,
+        "facts": 36,
+        "of": 44
+      },
+      "grep error lines, plus one after": {
+        "tokens": 6902,
+        "facts": 44,
+        "of": 44
+      },
+      "stowaway digest": {
+        "tokens": 1284,
+        "facts": 44,
+        "of": 44
+      }
+    },
+    "project": {
+      "every text file": {
+        "tokens": 99316,
+        "couplings": 18,
+        "of": 18
+      },
+      "edited file plus the types it names": {
+        "tokens": 1602,
+        "couplings": 3,
+        "of": 18
+      },
+      "every script using those types": {
+        "tokens": 9099,
+        "couplings": 18,
+        "of": 18
+      },
+      "stowaway slice": {
+        "tokens": 3957,
+        "couplings": 18,
+        "of": 18
+      }
+    },
+    "handoff": {
+      "full state each round": {
+        "tokens": 33214,
+        "verified": null
+      },
+      "full state, compact JSON": {
+        "tokens": 28491,
+        "verified": null
+      },
+      "stowaway envelopes, pointers opened once": {
+        "tokens": 3935,
+        "verified": 12,
+        "of": 12
+      }
+    },
+    "session": {
+      "calls": 26,
+      "before": {
+        "input_tokens": 3400643,
+        "dollars": 1.933
+      },
+      "careful": {
+        "input_tokens": 760737,
+        "dollars": 0.4508
+      },
+      "cost_reduction_vs_careful": 0.7023,
+      "after": {
+        "input_tokens": 233481,
+        "dollars": 0.1342
+      },
+      "token_reduction": 0.9313,
+      "cost_reduction": 0.9306
+    },
+    "cache": {
+      "renders": 24,
+      "tokens": 1328,
+      "shared_prefix_before": 0.0112,
+      "shared_prefix_after": 0.9742,
+      "price_multiplier_before": 0.9916,
+      "price_multiplier_after": 0.2693
+    },
+    "team": {
+      "sessions": 59,
+      "bots": 7,
+      "calls": 154,
+      "input_tokens_before": 2315392,
+      "input_tokens_after": 507733,
+      "dollars_before": 1.5575,
+      "dollars_after": 0.3417,
+      "reduction": 0.7806,
+      "trimmed_dollars_before": 0.6811,
+      "trimmed_dollars_after": 0.3321,
+      "trimmed_reduction": 0.5125,
+      "fixes": {
+        "raw-logs": 0.8688,
+        "duplicates": 0.2076,
+        "empty-wakes": 0.0681,
+        "prefix-busts": 0.055,
+        "filler": 0.0089,
+        "relay-bloat": 0.0074
+      },
+      "builder_share_by_reader": 0.1791,
+      "builder_share_by_sender": 0.6437,
+      "sensitivity": {
+        "cache never expires, pointers opened 0%": 0.7919,
+        "cache never expires, pointers opened 50%": 0.7843,
+        "cache never expires, pointers opened 100%": 0.7796,
+        "5 minute cache, pointers opened 0%": 0.7882,
+        "5 minute cache, pointers opened 50%": 0.7806,
+        "5 minute cache, pointers opened 100%": 0.7759,
+        "cache never survives, pointers opened 0%": 0.7801,
+        "cache never survives, pointers opened 50%": 0.7775,
+        "cache never survives, pointers opened 100%": 0.7663
+      }
+    },
+    "surface": {
+      "tools": 72,
+      "tokens": 17913,
+      "deferred": 68,
+      "pin_all": 0.17913,
+      "defer_all": 0.06065,
+      "chosen": 0.04865,
+      "reduction": 0.7284,
+      "reduction_vs_defer_all": 0.1979
+    },
+    "refusals": {
+      "evict 3,000 tokens under a 40,000-token suffix": "needs 40.9 more calls to pay back",
+      "point to a 600-token body, 90% likely to be opened": "ship: ship 900, point 14,532",
+      "delegate a two-call lookup": "inline: inline 5,988, delegated 12,212"
+    }
+  }
+]

@@ -1,0 +1,156 @@
+"""Slices must fit the budget and must never hide who else touches a component."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
+
+import tempfile  # noqa: E402
+import unittest  # noqa: E402
+
+import fixtures  # noqa: E402
+from project_graph import ProjectGraph  # noqa: E402
+from tokens import TokenCounter  # noqa: E402
+
+COUNT = TokenCounter("estimate")
+
+
+class ProjectCase(unittest.TestCase):
+    def project(self, files: dict[str, str | bytes]) -> ProjectGraph:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        for name, body in files.items():
+            path = Path(temporary.name) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body if isinstance(body, bytes) else body.encode())
+        return ProjectGraph(temporary.name)
+
+
+class UnityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.truth = fixtures.game_project(Path(cls.temporary.name))
+        cls.graph = ProjectGraph(cls.temporary.name)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temporary.cleanup()
+
+    def test_contracts_match_the_generator(self) -> None:
+        found = {name: (c.writers, c.readers) for name, c in self.graph.contracts.items()}
+        for component, (writers, readers) in self.truth.contracts.items():
+            with self.subTest(component=component):
+                self.assertEqual(found[component][0], writers)
+                # A system that updates a value also reads it, so set writers aside first.
+                self.assertEqual(found[component][1] - writers, readers - writers)
+
+    def test_every_budget_is_respected_or_flagged(self) -> None:
+        for budget in (0, 50, 400, 1500, 4000, 20_000, 1_000_000):
+            sliced = self.graph.slice([self.truth.focus], budget, COUNT)
+            self.assertEqual(sliced.tokens, COUNT(sliced.text))
+            self.assertTrue(sliced.tokens <= budget or sliced.over_budget, budget)
+        self.assertFalse(self.graph.slice([self.truth.focus], 4000, COUNT).over_budget)
+
+    def test_couplings_print_even_when_the_budget_is_gone(self) -> None:
+        sliced = self.graph.slice([self.truth.focus], 0, COUNT)
+        self.assertTrue(sliced.over_budget)
+        self.assertTrue(any(str(c) in sliced.text for c in sliced.contracts))
+
+    def test_slices_are_deterministic(self) -> None:
+        again = ProjectGraph(self.temporary.name)
+        self.assertEqual(
+            self.graph.slice([self.truth.focus], 4000, COUNT).text, again.slice([self.truth.focus], 4000, COUNT).text
+        )
+
+    def test_the_focus_file_comes_whole(self) -> None:
+        self.assertEqual(self.graph.slice([self.truth.focus], 8000, COUNT).detail[self.truth.focus], "source")
+
+
+class EngineTests(ProjectCase):
+    def test_godot_scene_links_scripts_and_folds_twins(self) -> None:
+        coins = "".join(
+            f'[node name="Coin{n}" parent="." instance=ExtResource("2")]\nposition = Vector2({n}, 4)\n\n'
+            for n in range(30)
+        )
+        graph = self.project(
+            {
+                "project.godot": "config_version=5\n",
+                "level.tscn": '[gd_scene load_steps=3 format=3]\n\n[ext_resource type="Script" path="res://level.gd" id="1"]\n[ext_resource type="PackedScene" path="res://coin.tscn" id="2"]\n\n[node name="Level" type="Node2D"]\nscript = ExtResource("1")\n\n'
+                + coins
+                + '[connection signal="won" from="." to="." method="_on_won"]\n',
+                "level.gd": "extends Node2D\nsignal won\nfunc _on_won():\n\tpass\n",
+                "coin.tscn": '[gd_scene format=3]\n\n[node name="Coin" type="Area2D"]\n',
+            }
+        )
+        self.assertLessEqual(
+            {"level.gd", "coin.tscn"},
+            graph.nodes["level.tscn"].links | {n for n, node in graph.nodes.items() if "level.tscn" in node.links},
+        )
+        outline = graph.nodes["level.tscn"].render("outline")
+        self.assertIn("30", outline)
+        self.assertIn("won", outline)
+        self.assertLess(COUNT(outline), COUNT(graph.nodes["level.tscn"].text or "") / 4)
+
+    def test_bevy_queries_become_contracts(self) -> None:
+        graph = self.project(
+            {
+                "src/health.rs": "#[derive(Component)]\npub struct Health(pub f32);\n",
+                "src/damage.rs": "fn damage(mut q: Query<&mut Health>) {\n    for mut h in &mut q { h.0 -= 1.0; }\n}\n",
+                "src/ui.rs": "fn bar(q: Query<&Health>) {\n    for h in &q { draw(h.0); }\n}\n",
+            }
+        )
+        self.assertIn("Health", graph.slice(["src/ui.rs"], 2000, COUNT).text)
+        contract = graph.contracts["Health"]
+        self.assertTrue(contract.writers)
+        self.assertTrue(contract.readers)
+
+    def test_typescript_and_python_imports_link(self) -> None:
+        graph = self.project(
+            {
+                "web/app.ts": "import { tick } from './loop';\nexport class App {}\n",
+                "web/loop.ts": "export function tick(): void {}\n",
+                "tool/a.py": "from tool.b import helper\n",
+                "tool/b.py": "def helper() -> None: ...\n",
+            }
+        )
+        linked = lambda a, b: b in graph.nodes[a].links or a in graph.nodes[b].links  # noqa: E731
+        self.assertTrue(linked("web/app.ts", "web/loop.ts"))
+        self.assertTrue(linked("tool/a.py", "tool/b.py"))
+
+
+class EdgeTests(ProjectCase):
+    def test_binary_empty_and_broken_files_do_not_crash(self) -> None:
+        graph = self.project(
+            {
+                "a.png": b"\x89PNG\0\0\xff",
+                "empty.cs": "",
+                "bad.tscn": "[node name=",
+                "bad.prefab": "--- !u!1 &x\nGameObject",
+                "latin.py": b"# caf\xe9\n",
+            }
+        )
+        self.assertIsInstance(graph.slice([], 500, COUNT).text, str)
+
+    def test_an_empty_folder(self) -> None:
+        self.assertIsInstance(self.project({}).slice([], 500, COUNT).text, str)
+
+    def test_an_unknown_focus_is_an_error(self) -> None:
+        with self.assertRaises(FileNotFoundError):
+            self.project({"a.py": "x = 1\n"}).slice(["missing.py"], 500, COUNT)
+
+    def test_a_missing_root_is_an_error(self) -> None:
+        with self.assertRaises((OSError, ValueError)):
+            ProjectGraph("/no/such/folder")
+
+    def test_links_out_of_the_project_are_not_followed(self) -> None:
+        graph = self.project({"a.py": "x = 1\n"})
+        (graph.root / "escape").symlink_to("/etc")
+        self.assertFalse(any("passwd" in path for path in ProjectGraph(graph.root).nodes))
+
+
+if __name__ == "__main__":
+    unittest.main()

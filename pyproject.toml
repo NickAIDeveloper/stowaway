@@ -1,0 +1,32 @@
+[project]
+name = "stowaway"
+version = "0.1.0"
+description = "Find the tokens riding free in your agent team, and put them off."
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = []
+
+[project.optional-dependencies]
+exact = ["tiktoken"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "SIM"]
+# Long lines here are messages, fixtures and patterns. Splitting them would hurt reading.
+ignore = ["E501", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]
+"benchmarks/*" = ["E402"]
+
+[tool.mypy]
+strict = true
+files = ["scripts"]
+mypy_path = "scripts"
+
+[[tool.mypy.overrides]]
+module = "tiktoken"
+ignore_missing_imports = true
