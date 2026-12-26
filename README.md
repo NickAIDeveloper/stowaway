@@ -1,5 +1,11 @@
 # Stowaway
 
+[![Tests](https://github.com/NickAIDeveloper/stowaway/actions/workflows/test.yml/badge.svg)](https://github.com/NickAIDeveloper/stowaway/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Zero dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](pyproject.toml)
+[![Release](https://img.shields.io/github/v/release/NickAIDeveloper/stowaway)](https://github.com/NickAIDeveloper/stowaway/releases/latest)
+
 **Find the tokens riding free in your agent team, and put them off.**
 
 An agent re-sends its context on every call. A 9,000-token log pasted once and carried for 40 calls is billed like 96,750 fresh tokens at the prices used here, even with a perfect cache. Paste it to three teammates and you pay three more times. Those are stowaways.
@@ -7,6 +13,87 @@ An agent re-sends its context on every call. A 9,000-token log pasted once and c
 Stowaway is a skill, a command line tool, and a Grok Bot that works beside your Chief of Staff. It prices each token's whole trip, charges it to the bot that put it on board, and hands you a smaller replacement, with a stated check of what it kept.
 
 Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Command line tools](#command-line-tools)
+- [Benchmarks (synthetic)](#benchmarks-synthetic)
+- [How it oversees a whole team](#how-it-oversees-a-whole-team)
+- [What is different](#what-is-different)
+- [What we borrowed vs. what is novel](#what-we-borrowed-vs-what-is-novel)
+- [Set up the Grok Bot](#set-up-the-grok-bot)
+- [Limits](#limits)
+- [Documentation](#documentation)
+
+## Quick start
+
+Clone the tagged release. Python 3.10 or newer is enough. Nothing else is required.
+
+```bash
+git clone --branch v0.1.1 --depth 1 https://github.com/NickAIDeveloper/stowaway
+cd stowaway
+python3 scripts/cli.py benchmark
+```
+
+The same commands are available after an install, as `stowaway`:
+
+```bash
+python3 -m pip install .
+stowaway --help
+```
+
+A first pass, once you have the files:
+
+```bash
+# Paste in your usage breakdown: which bots are worth reading?
+python3 scripts/cli.py triage usage.txt
+
+# What each of them put on board, and what to change
+python3 scripts/cli.py profile transcripts/ --save this-week.json
+
+# A failed build, reduced to its evidence
+python3 scripts/cli.py distill-logs build.log
+```
+
+## Command line tools
+
+Run `python3 scripts/cli.py <command> --help`, or `stowaway <command> --help` after `pip install .`.
+
+| Command | What it does |
+|---|---|
+| `triage` | Choose which bots to audit from a usage breakdown |
+| `profile` | Price a team's transcripts and rank the fixes |
+| `fleet` | Find routines that poll, repeat, or wake for nothing |
+| `surface` | Weigh tool definitions and skill descriptions |
+| `distill-logs` | Collapse a build or test log, and keep the evidence it recognises |
+| `distill-manifest` | Slice a project at the right level of detail |
+| `handoff` | Send only what changed, with proof |
+| `lint-cache` | Find text that breaks prompt caching |
+| `route` | Decide: delegate, ship, evict, or budget |
+| `benchmark` | Run the reproducible benchmarks (`--check`, or `--check --estimate-only`) |
+
+More examples:
+
+```bash
+# Routines that poll, repeat each other, or wake for nothing
+python3 scripts/cli.py fleet routines.json --transcripts transcripts/
+
+# Tool definitions that cost more than they are used
+python3 scripts/cli.py surface tools.json --transcripts transcripts/
+
+# One system in a big game, plus every system that touches its components
+python3 scripts/cli.py distill-manifest MyGame --focus Assets/Scripts/HealthSystem.cs --budget 4000
+
+# Send a teammate only what changed
+python3 scripts/cli.py handoff send state.json --channel builder-qa
+
+# What keeps breaking your prompt cache
+python3 scripts/cli.py lint-cache SKILL.md routines/*.md
+
+# Should I spawn a worker for this?
+python3 scripts/cli.py route delegate --hub-context 60000 --calls-after 20 --work-calls 12 --raw-output 40000
+```
 
 ## Benchmarks (synthetic)
 
@@ -35,41 +122,6 @@ Read these numbers with care:
 - The tool row compares with keeping every definition pinned. Against a platform that already loads every tool on demand, the choice saved 21%.
 
 We also ran the tools on [public data we did not write](benchmarks/REAL_WORLD.md): 16 system logs, and 133 Godot projects. The digest passed its own audit on 15 logs and refused one.
-
-## Try it
-
-```bash
-git clone https://github.com/NickAIDeveloper/stowaway && cd stowaway
-
-# Optional: pip install . adds a "stowaway" command that does the same as python3 scripts/cli.py
-
-# Paste in your usage breakdown: which bots are worth reading?
-python3 scripts/cli.py triage usage.txt
-
-# What each of them put on board, and what to change
-python3 scripts/cli.py profile transcripts/ --save this-week.json
-
-# Routines that poll, repeat each other, or wake for nothing
-python3 scripts/cli.py fleet routines.json --transcripts transcripts/
-
-# Tool definitions that cost more than they are used
-python3 scripts/cli.py surface tools.json --transcripts transcripts/
-
-# A failed build, reduced to its evidence
-python3 scripts/cli.py distill-logs build.log
-
-# One system in a big game, plus every system that touches its components
-python3 scripts/cli.py distill-manifest MyGame --focus Assets/Scripts/HealthSystem.cs --budget 4000
-
-# Send a teammate only what changed
-python3 scripts/cli.py handoff send state.json --channel builder-qa
-
-# What keeps breaking your prompt cache
-python3 scripts/cli.py lint-cache SKILL.md routines/*.md
-
-# Should I spawn a worker for this?
-python3 scripts/cli.py route delegate --hub-context 60000 --calls-after 20 --work-calls 12 --raw-output 40000
-```
 
 ## How it oversees a whole team
 
@@ -115,13 +167,19 @@ pstack makes one agent disciplined. Stowaway prices the traffic between agents. 
 
 ## Set up the Grok Bot
 
-1. Put this repo on your bots' shared computer, for example in `/workspace/stowaway`.
-2. Create a bot named Stowaway and give it block 1 of [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md).
-3. Add [SKILL.md](SKILL.md) as a private skill. All your bots can then use it.
-4. Give your Chief of Staff block 2, and the other bots block 3.
-5. Say "run the audit". Add the weekly routine once you like what it finds.
+Stowaway works beside your Chief of Staff. It proposes. The Chief of Staff approves the advice. You approve any change to a bot, a routine, or a skill.
 
-[bot/BOT_BLUEPRINT.md](bot/BOT_BLUEPRINT.md) covers each step. [bot/MARKETPLACE.md](bot/MARKETPLACE.md) covers sharing the bot.
+1. Put this repository on your bots' shared computer, for example in `/workspace/stowaway`. The tagged release is the one to use:
+   ```bash
+   git clone --branch v0.1.1 --depth 1 https://github.com/NickAIDeveloper/stowaway /workspace/stowaway
+   cd /workspace/stowaway && python3 -m unittest discover -s tests
+   ```
+2. Create a bot named Stowaway, with the title Token Economist, and give it block 1 of [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md).
+3. Add [SKILL.md](SKILL.md) as a private skill, and replace `<this repo>` with the path from step 1. All your bots can then use it.
+4. Give your Chief of Staff block 2 of [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md), and give the other bots block 3.
+5. Say "run the audit". Add the weekly routine only after you like what the first report finds.
+
+[bot/BOT_BLUEPRINT.md](bot/BOT_BLUEPRINT.md) covers each step, including what to expect when you try it. [bot/getting-started.md](bot/getting-started.md) is the first conversation after the bot is added. [bot/MARKETPLACE.md](bot/MARKETPLACE.md) covers sharing the bot.
 
 ## Limits
 
@@ -133,6 +191,21 @@ pstack makes one agent disciplined. Stowaway prices the traffic between agents. 
 - The digest refuses anything that does not look like the output of a run. A log with no times, levels, or results is refused too.
 - Token counts use a built-in estimator unless `tiktoken` is installed. [How far off it is](benchmarks/CALIBRATION.md).
 
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The design, the maths, the diagrams, and the research comparison |
+| [benchmarks/RESULTS.md](benchmarks/RESULTS.md) | The full synthetic benchmark results |
+| [benchmarks/REAL_WORLD.md](benchmarks/REAL_WORLD.md) | The same tools on public logs and projects |
+| [PSTACK_COMPANION.md](PSTACK_COMPANION.md) | How Stowaway sits beside pstack |
+| [bot/BOT_BLUEPRINT.md](bot/BOT_BLUEPRINT.md) | Creating the Grok Bot |
+| [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md) | The text for Stowaway, the Chief of Staff, and the other bots |
+| [SKILL.md](SKILL.md) | The shared skill |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to propose a change |
+
 Not related to [ph4ntonn/Stowaway](https://github.com/ph4ntonn/Stowaway), a network proxy for penetration testers.
 
-MIT licensed. [Contributing](CONTRIBUTING.md).
+MIT licensed. See [LICENSE](LICENSE).
