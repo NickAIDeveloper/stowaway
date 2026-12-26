@@ -11,13 +11,14 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 import json
 import random
 import tempfile
+import time
 import unittest
 
 import fare
 import fixtures
-from surface_audit import CatalogError, audit_surface, compare_catalogs, load_catalog, surface_report
+from surface_audit import CatalogError, Usage, audit_surface, compare_catalogs, load_catalog, observe, surface_report
 from tokens import TokenCounter
-from transcripts import Event, Session
+from transcripts import Event, Session, load
 
 COUNT = TokenCounter("estimate")
 
@@ -177,6 +178,71 @@ class AuditTests(unittest.TestCase):
         always = audit_surface(items, COUNT, self.sessions_calling(["called_0"], 10))
         self.assertNotIn("called_0", {v.item.name for v in always.deferred})
 
+    def test_tools_called_in_every_session_stay_pinned_however_many_there_are(self) -> None:
+        called = [f"called_{i}" for i in range(14)]
+        items = self.catalogue(14, 71)
+        # Each tool is first needed on a different call, so the late ones look cheap to defer.
+        events = [event for name in called for event in (Event("assistant", "next"), Event("tool", "ok", tool=name))]
+        events += [Event("assistant", "follow-up")] * 8
+        for count in (1, 2, 3, 4, 5, 6, 8, 9, 10, 20):
+            with self.subTest(sessions=count):
+                result = audit_surface(items, COUNT, [Session(str(n), "a", tuple(events)) for n in range(count)])
+                self.assertEqual({v.item.name for v in result.deferred}, {f"idle_{i}" for i in range(71)})
+                self.assertEqual(result.small_sample, count < 3)
+                if count >= 3:
+                    self.assertTrue(result.held)
+                    self.assertIn(f"{len(result.held)} called tools stay pinned", surface_report(result))
+
+    def test_the_use_bound_closes_in_as_sessions_accumulate(self) -> None:
+        def bound(used: int, sessions: int) -> float:
+            return Usage(sessions, 20.0, 9000.0, {"x": used}, {}).highest_plausible_use("x")
+
+        self.assertEqual([bound(n, n) for n in (1, 3, 20)], [1.0, 1.0, 1.0])
+        self.assertAlmostEqual(bound(2, 3), 0.922, places=3)
+        self.assertGreater(bound(2, 3), bound(20, 30))
+        self.assertGreater(bound(20, 30), bound(200, 300))
+        self.assertGreater(bound(200, 300), 2 / 3)
+
+    def test_a_tool_used_in_most_sessions_is_held_and_a_rare_one_is_not(self) -> None:
+        items = self.catalogue(2, 20)
+        often = self.sessions_calling(["called_0"], 4) + self.sessions_calling(["called_1"], 1)
+        deferred = {v.item.name for v in audit_surface(items, COUNT, often).deferred}
+        self.assertNotIn("called_0", deferred)
+        self.assertIn("called_1", deferred)
+
+    def test_a_transcript_without_a_reply_is_not_a_session(self) -> None:
+        silent = [Session(f"u{n}", "a", (Event("user", "hello?"),)) for n in range(5)]
+        result = audit_surface(self.catalogue(1, 9), COUNT, self.sessions_calling(["called_0"], 1) + silent)
+        self.assertEqual(result.usage.sessions, 1)
+        self.assertTrue(result.small_sample)
+        self.assertEqual(observe(silent, [], COUNT).sessions, 0)
+
+    def test_mentions_are_not_calls(self) -> None:
+        items = self.catalogue(2, 3)
+
+        def used(text: str) -> set[str]:
+            return set(observe([Session("s", "a", (Event("assistant", text),))], items, COUNT).used_in)
+
+        self.assertEqual(used('I will not use idle_1(x). Options: "idle_2", idle_0 or called_0.'), set())
+        for text in (
+            'called_0({"id": 1})',
+            "Now called_0() again",
+            'x = await called_0("a")',
+            "called_0(...)",
+            'Call({"tool": "called_0", "arguments": {}})',
+            r'Call({"body": "{\"name\": \"called_0\"}"})',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(used(text), {"called_0"})
+
+    def test_a_long_unbroken_string_takes_no_time(self) -> None:
+        items = self.catalogue(1, 1)
+        for text in ("a0" * 20_000, "a0" * 500_000, '"' + "a." * 20_000, "called_0(" + "-" * 40_000, "\n" * 40_000):
+            started = time.perf_counter()
+            audit_surface(items, COUNT, [Session("s", "a", (Event("assistant", text),))])
+            # 40 KB took 10.93 s before the search was anchored to the front of a name.
+            self.assertLess(time.perf_counter() - started, 1, text[:12])
+
     def test_near_duplicates_are_paired(self) -> None:
         world = fixtures.tool_world().catalog[:1]
         twin = {**world[0], "name": "copy_of_it", "server": "other"}
@@ -185,6 +251,32 @@ class AuditTests(unittest.TestCase):
             path.write_text(json.dumps([*world, twin, tool("different")]), encoding="utf-8")
             result = audit_surface(load_catalog([path]), COUNT)
         self.assertEqual(len(result.twins), 1)
+
+
+class SessionCountTests(unittest.TestCase):
+    """What a folder of saved files really holds."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def test_pages_silence_and_documents_do_not_inflate_the_count(self) -> None:
+        call = {"type": "tool_use", "name": "called_0", "input": {}}
+        messages = [{"role": "user", "position": 0, "content": [{"type": "text", "text": "go"}]}]
+        messages += [{"role": "assistant", "position": n, "content": [call]} for n in range(1, 10)]
+        for page, part in enumerate((messages[6:], messages[3:7], messages[:4])):  # newest first, overlapping
+            text = json.dumps({"label": 'agent "Ann" (id-1)', "messages": part})
+            (self.folder / f"page{page}.json").write_text(text, encoding="utf-8")
+        for n in range(2):
+            line = json.dumps({"session": f"quiet{n}", "agent": "Ann", "kind": "user", "text": "anyone there?"})
+            (self.folder / f"quiet{n}.jsonl").write_text(line, encoding="utf-8")
+        (self.folder / "README.md").write_text("# Tool\n\n## System requirements\n\nPython.\n", encoding="utf-8")
+        (self.folder / "G.md").write_text("## User guide\n\nRead me.\n\n## Assistant settings\n\nNone.\n", encoding="utf-8")
+        sessions = load([self.folder])
+        self.assertEqual(sorted(s.id for s in sessions), ["id-1", "quiet0", "quiet1"])
+        usage = observe(sessions, [], COUNT)
+        self.assertEqual((usage.sessions, usage.calls), (1, 9.0))
 
 
 class CompareTests(unittest.TestCase):

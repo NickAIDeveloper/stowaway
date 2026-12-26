@@ -105,6 +105,83 @@ class CommandTests(CliCase):
         same = self.file("q.md", path.read_text(encoding="utf-8"))
         self.assertIn("byte-identical", self.run_cli("lint-cache", path, "--against", same).stdout)
 
+    def test_what_write_fixes_passes_check(self) -> None:
+        lines = ["Current time: 09:41:07", "Run id: {{run_id}}", "**Queue depth:** 14", "14 jobs queued", ""]
+        path = self.file("p.md", "\n".join(lines) + "Always run the tests first.\n" * 20)
+        self.run_cli("lint-cache", path, "--check", code=1)
+        self.run_cli("lint-cache", path, "--write")
+        once = path.read_text(encoding="utf-8")
+        self.run_cli("lint-cache", path, "--check")
+        self.run_cli("lint-cache", path, "--write", "--check")
+        self.assertEqual(path.read_text(encoding="utf-8"), once)
+        table = self.file("t.md", "| Queue depth | 14 |\n" + "Always run the tests first.\n" * 20)
+        self.run_cli("lint-cache", table, "--write")
+        self.assertIn("--write leaves it here: a table row", self.run_cli("lint-cache", table, "--check", code=1).stdout)
+
+    def lint_pipe(self, data: bytes, *options: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run([sys.executable, str(CLI), "lint-cache", "-", *options], input=data, capture_output=True)
+
+    def test_a_pipe_gets_back_the_prompt_and_nothing_else(self) -> None:
+        body = b"Always run the tests first.\n" * 20
+        for text in (b"Queue depth: 14\n" + body, b"\xef\xbb\xbf" + (b"Queue depth: 14\n" + body).replace(b"\n", b"\r\n")):
+            done = self.lint_pipe(text, "--write")
+            path = self.folder / "same.md"
+            path.write_bytes(text)
+            self.run_cli("lint-cache", path, "--write")
+            self.assertEqual((done.returncode, done.stdout), (0, path.read_bytes()))
+            self.assertIn(b"cache stability", done.stderr)
+            self.assertNotIn(b"cache stability", done.stdout)
+            self.assertEqual(self.lint_pipe(done.stdout, "--check").returncode, 0)
+        self.assertEqual(self.lint_pipe(body, "--write").stdout, body)  # nothing to fix, so nothing is lost
+        refused = self.lint_pipe(b"caf\xe9\n" + body, "--write")
+        self.assertEqual((refused.returncode, refused.stdout), (2, b""))
+        self.assertIn(b"cache stability", self.lint_pipe(body).stdout)
+
+    def test_utf16_is_refused_and_not_called_stable(self) -> None:
+        path = self.folder / "wide.md"
+        path.write_bytes("Current time: 09:41:07\n".encode("utf-16"))
+        self.assertIn("UTF-16", self.run_cli("lint-cache", path, "--check", code=2).stderr)
+
+    def test_version(self) -> None:
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        version = re.search(r'^version = "(.+)"$', project, re.MULTILINE)
+        assert version is not None
+        self.assertEqual(self.run_cli("--version").stdout, f"stowaway {version[1]}\n")
+
+    def test_the_fleet_file_with_a_number_for_a_cron(self) -> None:
+        done = self.run_cli("fleet", self.file("r.json", '[{"bot": "a", "name": "b", "cron": 5}]'), code=2)
+        self.assertIn("routine 1: cron must be text", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+    def test_surface_counts_one_session_saved_as_three_pages(self) -> None:
+        tools = self.file("t.json", json.dumps([{"name": f"t{n}", "description": "Does it. " + "more " * 200} for n in range(9)]))
+        (self.folder / "pages").mkdir()
+        for page in range(3):
+            messages = [
+                {"role": "assistant", "position": page * 5 + n, "content": [{"type": "tool_use", "name": "t0", "input": {}}]}
+                for n in range(5)
+            ]
+            self.file(f"pages/{page}.json", json.dumps({"label": 'agent "A" (id)', "messages": messages}))
+        self.file("pages/quiet.jsonl", '{"session": "q", "agent": "A", "kind": "user", "text": "hi"}\n{"kind": "odd"}')
+        self.file("pages/README.md", "## System requirements\n\nPython.\n")
+        done = self.run_cli("surface", tools, "--transcripts", self.folder / "pages")
+        self.assertIn("Only 1 session observed", done.stdout)
+        self.assertNotIn("defer t/t0:", done.stdout)
+        for note in ("1 transcripts without a reply", "1 records were not understood", "1 Markdown files"):
+            self.assertIn(note, done.stderr)
+
+    def test_a_long_log_does_not_lose_its_ending(self) -> None:
+        routine = [f"2026-12-27 10:{n // 60:02}:{n % 60:02} INFO request {n} served in {n % 90} ms" for n in range(600)]
+        once = [f"INFO {name} ready" for name in "alpha bravo delta echo golf hotel india juliet kilo".split()]
+        failures = ["pod/api-7f OOMKilled", "Request timeout after 30000ms calling payments", "Connection reset by peer"]
+        failures += ["checksum mismatch for wheel numpy", "certificate has expired", "permission rejected by policy"]
+        failures += ["assert x == 4", "Test suite did not pass"]
+        log = self.file("ci.log", "\n".join([*routine, *once, *failures]) + "\n")
+        done = self.run_cli("distill-logs", log)
+        for line in failures:
+            self.assertIn(line, done.stdout)
+        self.assertIn("audit passed for recognised failures; 1 other lines in 1 shapes not shown", done.stderr)
+
     def test_lint_write_keeps_mode_and_line_endings(self) -> None:
         lines = ["Current time: 09:41:07", *["Always run the caf\u00e9 tests first."] * 20, ""]
         for ending in ("\r\n", "\n", "\r"):

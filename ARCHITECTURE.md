@@ -94,7 +94,7 @@ pin   = t * N * kappa
 defer = r * N * kappa + p * (t * F(L) + lookup output + kappa * C)
 ```
 
-`surface` works this out for every tool, using how often your transcripts show it in use and how early. A tool used first thing every day stays pinned. A large one used once a month does not. The total has to cover the search tool that deferring needs, or nothing is deferred. This assumes your platform lets you choose. Many already defer some tools, and there the report tells you which to disconnect.
+`surface` works this out for every tool, using how often your transcripts show it in use and how early. A tool used first thing every day stays pinned. A large one used once a month does not. An estimate from a few sessions is a weak reason to take a tool away, so a tool that was called is deferred only when its use is below the break-even with 95% confidence (the one-sided Wilson bound), and never when every session used it. The total has to cover the search tool that deferring needs, or nothing is deferred. This assumes your platform lets you choose. Many already defer some tools, and there the report tells you which to disconnect.
 
 ### How often should a routine wake?
 
@@ -173,7 +173,7 @@ The audit first asks `alarm` alone. Every line it objects to needs one printed e
 
 The first version had one detector, which the audit reused. A reviewer planted six failures in a log. The digest lost all six and still said "audit passed". Those lines are now tests. On the public logs, the old digest had also filed more than 300 failed logins from one system log under lines not shown.
 
-Limits remain. A failure worded in a way that neither detector knows is counted with the routine lines. The two parts of the audit share the patterns that strip clocks and read locations. Bare numbers are printed as a list or a range and are not audited. A failed result such as "BUILD FAILED" is printed once, without a count. A line over 2,000 characters is cut if it is routine, and makes the tool return the raw log if it reports trouble.
+Limits remain. A failure worded in a way that neither detector knows is counted with the routine lines. So the verdict reads "audit passed for recognised failures", and says how many other lines are not shown. The two parts of the audit share the patterns that strip clocks and read locations. Bare numbers are printed as a list or a range and are not audited. A failed result such as "BUILD FAILED" is printed once, without a count. A line over 2,000 characters is cut if it is routine, and makes the tool return the raw log if it reports trouble.
 
 A digest is offered only for text that looks like the output of a run. The first version also folded file listings and pages an agent had asked to read. We found that by auditing a real bot. A log left alone costs tokens. A page folded loses facts.
 

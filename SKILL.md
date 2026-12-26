@@ -19,7 +19,7 @@ Run the tools with Python 3.10 or later. No packages are needed. `CLI` below mea
 | save a routine, skill, or brief | `CLI lint-cache FILE` |
 | spawn a worker | `CLI route delegate --hub-context N --calls-after N --work-calls N --raw-output N` |
 
-Do not summarise a digest. It was checked against the raw log for every line recognised as an error or warning, and your summary was not. A failure in unusual wording can be missed. If the digest does not explain the problem, open the raw log.
+Do not summarise a digest. It was checked against the raw log for every line recognised as an error or warning, and your summary was not. A failure in unusual wording can be missed, and the note says how many lines are not shown. If the digest does not explain the problem, open the raw log.
 
 ## Rules
 

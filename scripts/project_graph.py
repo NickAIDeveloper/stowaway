@@ -21,7 +21,8 @@ that one system writes and another reads. No import statement records that. So t
 are extracted, and the ones touching the focus are printed before any budget is spent.
 
 Parsing is by pattern, not by compiler. It is fast, needs no toolchain, and can miss a
-reference built at run time. Outlines carry line numbers so a reader can open the real file.
+reference built at run time. Folders that are skipped, and code in a language not read here, are named
+in notes(). Outlines carry line numbers so a reader can open the real file.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from __future__ import annotations
 import heapq
 import os
 import re
+import stat
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -84,6 +86,7 @@ _KIND: Final = {
     ".js": "script",
     ".py": "script",
     ".rs": "script",
+    ".go": "script",
     ".cpp": "script",
     ".h": "script",
     ".hpp": "script",
@@ -102,6 +105,12 @@ _KIND: Final = {
     ".toml": "config",
     ".md": "document",
 }
+# Code this module cannot outline or link. Listing it as an "asset" without a word would mislead.
+_UNREAD_CODE: Final = {
+    *(".java", ".kt", ".kts", ".scala", ".swift", ".m", ".mm", ".c", ".cc", ".cxx", ".rb", ".php", ".lua", ".dart"),
+    *(".ex", ".exs", ".erl", ".hs", ".ml", ".clj", ".jl", ".r", ".zig", ".nim", ".vue", ".svelte", ".jsx", ".mjs", ".sh"),
+}
+_TOOL_FOLDERS: Final = {".git", ".godot", ".import", ".vs", ".idea", ".stowaway", "__pycache__"}  # never worth a note
 _MAX_TEXT: Final = 2_000_000
 
 
@@ -154,6 +163,7 @@ _DECLARATION: Final = {
     ".gd": r"^\s*(?:@export.*|@onready.*|class_name .*|extends .*|signal .*|(?:static )?func .*|class .*|enum .*|const .*)",
     ".py": r"^\s*(?:async def .*|def .*|class .*)",
     ".rs": r"^\s*(?:pub(?:\([^)]*\))? )?(?:async )?(?:fn|struct|enum|trait|impl|mod|const|type)\b.*|^\s*#\[derive.*",
+    ".go": r"^(?:func|type|const|var)\b.*",
     ".cs": r"^\s*(?:\[[^\]]+\]\s*)*(?:(?:public|private|protected|internal|static|sealed|abstract|partial|override|virtual|async|readonly|unsafe|extern|new)\s+)+[^=;]*[({;]?.*|^\s*(?:class|struct|interface|enum|namespace)\s.*",
 }
 _DECLARATION_DEFAULT: Final = (
@@ -380,6 +390,8 @@ class ProjectGraph:
             raise NotADirectoryError(str(root))
         self.nodes: dict[str, Node] = {}
         self.contracts: dict[str, Contract] = {}
+        self.skipped: list[str] = []  # folders not read
+        self.special: list[str] = []  # pipes, sockets and devices, which could block for ever
         self._load()
         self._link()
 
@@ -389,12 +401,19 @@ class ProjectGraph:
     def _load(self) -> None:
         self._guids: dict[str, str] = {}
         for folder, folders, files in os.walk(self.root):  # os.walk does not follow symlinks
+            self.skipped += [
+                Path(folder, f).relative_to(self.root).as_posix() for f in sorted(folders) if f in _SKIP
+            ]
             folders[:] = sorted(f for f in folders if f not in _SKIP)
             for name in sorted(files):
                 full = Path(folder, name)
                 if full.is_symlink():
                     continue
                 path = full.relative_to(self.root).as_posix()
+                info = full.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    self.special.append(path)
+                    continue
                 suffix = full.suffix.lower()
                 if suffix == ".meta":
                     if match := _GUID.search(full.read_text(encoding="utf-8", errors="replace")[:4000]):
@@ -402,13 +421,32 @@ class ProjectGraph:
                     continue
                 if suffix in (".import", ".uid"):
                     continue  # generated beside every asset; adds nothing to the asset itself
-                kind, size = _KIND.get(suffix, "asset"), full.stat().st_size
+                kind, size = _KIND.get(suffix, "asset"), info.st_size
                 text = None
                 if kind != "asset" and size <= _MAX_TEXT:
                     text = full.read_text(encoding="utf-8", errors="replace")
                 self.nodes[path] = Node(path, kind, size, text)
         for node in self.nodes.values():
             node.outline = self._outline(node)
+
+    def notes(self) -> list[str]:
+        """What a reader of a slice should know was not read, or was read only in part."""
+        notes = []
+        suffixes = Counter(PurePosixPath(path).suffix.lower() for path in self.nodes)
+        if suffixes[".go"]:
+            notes.append(
+                "note: Go files are outlined, but imports are not followed. They are linked only by the type names "
+                "they share, so check the callers yourself."
+            )
+        if unread := {suffix: suffixes[suffix] for suffix in sorted(_UNREAD_CODE & set(suffixes))}:
+            kinds = ", ".join(f"{times} {suffix}" for suffix, times in unread.items())
+            notes.append(f"warning: code in languages this tool cannot read is listed by name only: {kinds}")
+        if folders := [path for path in self.skipped if PurePosixPath(path).name not in _TOOL_FOLDERS]:
+            more = f" and {len(folders) - 8} more" if len(folders) > 8 else ""
+            notes.append(f"note: skipped as build output or dependencies: {', '.join(folders[:8])}{more}")
+        if self.special:
+            notes.append(f"warning: not regular files, so not read: {', '.join(self.special[:8])}")
+        return notes
 
     def _outline(self, node: Node) -> str:
         if node.text is None:
@@ -592,6 +630,8 @@ class ProjectGraph:
         near = sorted(p for p in self.nodes if p.endswith("/" + clean))
         if len(near) == 1:
             return near[0]
+        if not near and (folder := next((f for f in self.skipped if clean.startswith(f + "/")), "")):
+            raise FileNotFoundError(f"{path} is in {folder}/, which is skipped as build output or dependencies")
         raise FileNotFoundError(f"{path} is {'ambiguous: ' + ', '.join(near[:5]) if near else 'not in the project'}")
 
 

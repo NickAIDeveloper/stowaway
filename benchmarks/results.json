@@ -133,12 +133,12 @@
     "surface": {
       "tools": 72,
       "tokens": 16141,
-      "deferred": 68,
+      "deferred": 65,
       "pin_all": 0.16141,
       "defer_all": 0.05874,
-      "chosen": 0.04638,
-      "reduction": 0.7127,
-      "reduction_vs_defer_all": 0.2105
+      "chosen": 0.04509,
+      "reduction": 0.7206,
+      "reduction_vs_defer_all": 0.2324
     },
     "refusals": {
       "evict 3,000 tokens under a 40,000-token suffix": "needs 40.9 more calls to pay back",
@@ -280,12 +280,12 @@
     "surface": {
       "tools": 72,
       "tokens": 17913,
-      "deferred": 68,
+      "deferred": 67,
       "pin_all": 0.17913,
       "defer_all": 0.06065,
-      "chosen": 0.04865,
-      "reduction": 0.7284,
-      "reduction_vs_defer_all": 0.1979
+      "chosen": 0.04896,
+      "reduction": 0.7267,
+      "reduction_vs_defer_all": 0.1927
     },
     "refusals": {
       "evict 3,000 tokens under a 40,000-token suffix": "needs 40.9 more calls to pay back",

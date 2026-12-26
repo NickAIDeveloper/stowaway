@@ -11,7 +11,8 @@ This linter
     * estimates how often each one changes between calls
     * scores the prompt by expected cached tokens, using ``fare.expected_cached_tokens``
     * proposes a layout that moves volatile lines to a final "Live values" section and
-      changes no other line, in its content or its order
+      changes no other line, in its content or its order. Only a line that stands on its own
+      moves. A table row, or part of a sentence that wraps, is reported and left where it is
 
 Given two real versions of a prompt it skips the guessing and reports where they diverge.
 
@@ -41,6 +42,28 @@ class Rule:
 # A date in a sentence about the past is a fact. A date beside one of these words is a clock.
 _LIVE: Final = r"(?:now|today|current(?:ly)?|as of|generated|updated|refreshed|last (?:run|sync|seen|checked)|timestamp|time is|date is|date:|time:)"
 _DATE: Final = r"(?:\d{4}-\d\d-\d\d|\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},? \d{4})"
+
+_S: Final = r"[ \t]{0,8}"
+_E: Final = r"[*_`]{0,3}"  # Markdown emphasis
+_J: Final = r"[ \t_-]{1,3}"  # between the words of a label: "queue depth", "queue_depth"
+_THINGS: Final = r"(?:jobs?|items?|tasks?|messages?|requests?|entries|builds?|threads?|tickets?|reviews?|alerts?)"
+_WAITING: Final = r"(?:waiting|queued|pending|running|active|outstanding|unprocessed)"
+_COUNT_LABEL: Final = (
+    rf"(?:(?:current|live){_J})?(?:"
+    rf"(?:(?:jobs?|tasks?|messages?|work|builds?|requests?|review|email|deploy){_J})?(?:queue|backlog)(?:{_J}(?:depth|size|length|counts?))?"
+    rf"|{_THINGS}{_J}(?:in|on){_J}(?:the{_J})?(?:queue|backlog)"
+    rf"|{_THINGS}{_J}{_WAITING}|{_WAITING}{_J}{_THINGS}|(?:job|item|task){_J}counts?)"
+)
+_COUNT_VALUE: Final = (
+    rf"{_E}\$?\d[\d,.]{{0,20}}{_E}"
+    rf"(?:{_S}{_THINGS})?(?:{_S}(?:{_WAITING}|left|remaining|in{_S}(?:the{_S})?(?:queue|backlog)))?{_E}[.]?"
+)
+_COUNT: Final = rf"{_E}{_COUNT_LABEL}{_E}{_S}(?:[:=#]|is\b|are\b|now\b){_E}{_S}{_COUNT_VALUE}"
+_COUNT_SENTENCE: Final = (
+    rf"{_E}(?:There{_S}(?:is|are){_S}(?:currently{_S}|now{_S})?)?{_E}\d[\d,]{{0,20}}{_E}{_S}{_THINGS}{_S}"
+    rf"(?:(?:is|are){_S})?(?:currently{_S}|now{_S}|still{_S})?"
+    rf"(?:(?:in|on){_S}(?:the{_S})?(?:queue|backlog)|{_WAITING}(?:{_S}in{_S}(?:the{_S})?queue)?){_E}[.]?"
+)
 
 RULES: Final = (
     Rule(
@@ -88,7 +111,7 @@ RULES: Final = (
     Rule(
         "counter",
         re.compile(
-            r"(?<!max )(?<!maximum )(?<!limit )\b(?:unread|pending|open|queued|remaining|used|so far|attempt|iteration|turn|step|usage|balance|spent)\b(?![^\n]{0,20}\b(?:limit|max\w*|budget|cap)\b)[^\n.]{0,24}?[:=#]\s*\$?\d[\d,.]*%?",
+            r"(?<!max )(?<!maximum )(?<!limit )\b(?:unread|pending|open|queued|remaining|used|so far|attempt|iteration|turn|step|usage|balance|spent)\b(?![^\n]{0,20}\b(?:limit|max\w*|budget|cap)\b)[^\n.]{0,24}?[:=#][*_\s]{0,6}\$?\d[\d,.]*%?",
             re.I,
         ),
         0.9,
@@ -96,15 +119,13 @@ RULES: Final = (
     ),
     Rule(
         "counter",
+        # Live queue and backlog counts: "Queue depth: 14 items waiting", "**Jobs in queue:** 3",
+        # "queue_depth: 14", "14 jobs queued". The count has to be the whole line or the whole table
+        # cell. "Queue size: 50 per worker" and "Task queue: 3 retries, then give up" are settings.
+        # Anchored, and every repeat is bounded, so a hostile line stays linear.
         re.compile(
-            # Live queue and backlog counts: "Queue depth: 14 items waiting", "Jobs in queue: 3".
-            # Every repeat is bounded and none is nested, so a hostile line stays linear.
-            r"(?<!max )(?<!maximum )(?<!limit )"
-            r"(?:\b(?:queue|backlog)(?:[ \t]+(?:depth|size|length|count))?"
-            r"|\b(?:jobs?|items?|tasks?|messages?|requests?|entries|builds?)[ \t]+(?:in|on)[ \t]+(?:the[ \t]+)?(?:queue|backlog)"
-            r"|\b(?:jobs?|items?|tasks?)[ \t]+(?:waiting|queued|pending)"
-            r"|\b(?:job|item|task|backlog|queue)[ \t]+counts?)"
-            r"[ \t]*[:=#][ \t]*\$?\d[\d,.]*",
+            rf"^{_S}(?:(?:[-*+>]|\d{{1,3}}[.)]){_S})?(?:\([^()\n]{{1,80}}\){_S})?(?:{_COUNT}|{_COUNT_SENTENCE}){_S}\r?$"
+            rf"|\|{_S}(?:{_COUNT}|{_E}{_COUNT_LABEL}{_E}{_S}\|{_S}{_COUNT_VALUE}){_S}(?=\|)",
             re.I,
         ),
         0.9,
@@ -127,6 +148,7 @@ class Finding:
     change: float
     why: str
     tokens_behind: int  # tokens after this point that lose their cache when it changes
+    stays: str = ""  # why the rewrite leaves it in place, if it does
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +170,7 @@ class LintReport:
 
 
 LIVE_HEADING: Final = "## Live values"
+_FENCE: Final = re.compile(r"\s*(`{3,}|~{3,})")
 
 
 def _change(line: str) -> tuple[float, list[tuple[Rule, str]]]:
@@ -155,6 +178,72 @@ def _change(line: str) -> tuple[float, list[tuple[Rule, str]]]:
     # Hits on one line usually move together (a date and its clock), so take the largest
     # rather than treating them as independent.
     return max((rule.change for rule, _ in hits), default=0.0), hits
+
+
+_TABLE_ROW: Final = re.compile(r"\s*\|.*\|\s*$")
+_BLOCK_START: Final = re.compile(r"\s*(?:[-*+>]\s|\d{1,3}[.)]\s|#{1,6}\s|```|~~~|\|)")
+_LABEL_LINE: Final = re.compile(r"\s*(?:[-*+>]\s+)?[*_]{0,3}\w[\w -]{0,40}[*_]{0,3}[:=]")
+_SNAKE_LABEL: Final = re.compile(r"\s*[*`]{0,3}[a-z0-9]+(?:_[a-z0-9]+)+[*`]{0,3}\s*[:=]")
+_SENTENCE_END: Final = re.compile(r"[.!?:;][*_)\"']{0,4}\s*$")
+_DANGLING: Final = re.compile(
+    r"(?:[,(]|\b(?:a|an|the|if|when|while|whenever|once|until|unless|is|are|was|were|has|have|of|and|or|to|than|then"
+    r"|with|for|in|on|at|by|that|exceeds?|reaches|above|below|over|under|from|as|because|where|about|only))\s*$",
+    re.IGNORECASE,
+)
+
+
+def _wraps(before: str, after: str, *, live: bool) -> bool:
+    """Does a sentence run from one line onto the next? live says the first line holds a live value.
+
+    When in doubt the answer is yes. A value left at the top costs tokens, but a line taken out of a
+    sentence changes an instruction.
+    """
+    if not before.strip() or not after.strip() or before.lstrip().startswith(("#", "|")) or _BLOCK_START.match(after):
+        return False
+    if _SENTENCE_END.search(before):
+        return False
+    if _DANGLING.search(before):
+        return True
+    first = after.lstrip()[0]
+    if not (first.islower() or first.isdigit()):
+        return False
+    if first.islower() and not _LABEL_LINE.match(after):
+        return True
+    # "queue depth: 100" and "14 jobs queued" may stand alone or sit in a sentence. The line above decides.
+    return not (live or _LABEL_LINE.match(before) or _SNAKE_LABEL.match(after))
+
+
+def _stays(lines: list[str], index: int, pinned: set[int]) -> str:
+    """Why a volatile line may not be moved, or nothing if it may."""
+    if index in pinned:
+        return "front matter or code"
+    line = lines[index]
+    if _TABLE_ROW.match(line):
+        return "a table row"
+    before = lines[index - 1] if index else ""
+    after = lines[index + 1] if index + 1 < len(lines) else ""
+    if _wraps(before, line, live=_change(before)[0] > 0) or _wraps(line, after, live=True):
+        return "part of a sentence"
+    return ""
+
+
+def _live_start(lines: list[str]) -> int:
+    """Where the final live section begins, or the number of lines if there is none.
+
+    A heading of the same rank after it means that instructions follow, so it is not the final part.
+    """
+    start, fence = len(lines), ""
+    for index, line in enumerate(lines):
+        mark = _FENCE.match(line)
+        if fence:
+            fence = "" if mark and mark[1].startswith(fence) else fence
+        elif mark:
+            fence = mark[1]
+        elif line.strip() == LIVE_HEADING:
+            start = index
+        elif re.match(r"#{1,2}\s", line):
+            start = len(lines)
+    return start
 
 
 def _pinned(lines: list[str]) -> set[int]:
@@ -167,10 +256,10 @@ def _pinned(lines: list[str]) -> set[int]:
                 break
         else:
             pinned.clear()  # an unclosed rule is a divider, not front matter
-    fence, live = "", False
+    pinned.update(range(_live_start(lines), len(lines)))
+    fence = ""
     for index, line in enumerate(lines):
-        live = live or line.strip() == LIVE_HEADING
-        mark = re.match(r"\s*(```+|~~~+)", line)
+        mark = _FENCE.match(line)
         if mark and not fence:
             fence = mark[1]
             pinned.add(index)
@@ -178,16 +267,14 @@ def _pinned(lines: list[str]) -> set[int]:
             pinned.add(index)
             if mark and mark[1].startswith(fence):
                 fence = ""
-        elif live:
-            pinned.add(index)
     return pinned
 
 
 def repartition(text: str) -> str:
     """Move volatile lines to the end, each labelled with the section it came from.
 
-    Lines in code fences and front matter stay, because moving them would change what they
-    mean; they are still reported. Running this twice changes nothing.
+    Lines in code fences, front matter, tables and wrapped sentences stay, because moving them would
+    change what they mean; they are still reported. Running this twice changes nothing.
     """
     lines = text.split("\n")
     pinned = _pinned(lines)
@@ -198,7 +285,7 @@ def repartition(text: str) -> str:
         if index not in pinned and (heading := re.match(r"#{1,6}\s+(.*)", line)):
             section = heading[1].strip()
             keep.append(line)
-        elif index not in pinned and _change(line)[0] > 0:
+        elif _change(line)[0] > 0 and not _stays(lines, index, pinned):
             moved.append((section, line))
         else:
             keep.append(line)
@@ -207,7 +294,7 @@ def repartition(text: str) -> str:
     # Within the live section the same rule applies: what changes least goes first.
     order = boarding_order(Block(str(i), 1 + len(line), _change(line)[0]) for i, (_, line) in enumerate(moved))
     body = "\n".join(keep).rstrip("\n")
-    if LIVE_HEADING not in keep:
+    if _live_start(keep) == len(keep):
         body += f"\n\n{LIVE_HEADING}\n"
     rows = [f"- ({moved[int(b.name)][0]}) {moved[int(b.name)][1].strip().removeprefix('- ')}" for b in order]
     return body + "\n" + "\n".join(rows) + "\n"
@@ -218,12 +305,15 @@ def _blocks(text: str, count: TokenCounter) -> list[Block]:
 
 
 def lint(text: str, count: TokenCounter) -> LintReport:
-    blocks = _blocks(text, count)
+    blocks, lines = _blocks(text, count), text.split("\n")
     findings = []
     behind = sum(block.tokens for block in blocks)
-    for block, line in zip(blocks, text.split("\n"), strict=True):
-        for rule, matched in _change(line)[1]:
-            findings.append(Finding(int(block.name), rule.name, matched.strip()[:80], rule.change, rule.why, behind))
+    pinned, live = _pinned(lines), _live_start(lines)
+    for index, (block, line) in enumerate(zip(blocks, lines, strict=True)):
+        # A live value in the final live section is where it should be.
+        for rule, matched in _change(line)[1] if index < live else ():
+            stays = _stays(lines, index, pinned)
+            findings.append(Finding(index + 1, rule.name, matched.strip()[:80], rule.change, rule.why, behind, stays))
         behind -= block.tokens
     layout = repartition(text)
     total = sum(block.tokens for block in blocks)

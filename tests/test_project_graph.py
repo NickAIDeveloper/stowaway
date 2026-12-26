@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
+import os  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
@@ -178,6 +179,46 @@ class EdgeTests(ProjectCase):
         graph = self.project({"a.py": "x = 1\n"})
         (graph.root / "escape").symlink_to("/etc")
         self.assertFalse(any("passwd" in path for path in ProjectGraph(graph.root).nodes))
+
+
+class NoteTests(ProjectCase):
+    """What was not read is said."""
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_named_pipe_does_not_block(self) -> None:
+        graph = self.project({"a.py": "x = 1\n"})
+        for name in ("x.json", "y.meta", "z.py"):
+            os.mkfifo(graph.root / name)
+        graph = ProjectGraph(graph.root)  # used to wait for ever for a writer
+        self.assertEqual(set(graph.nodes), {"a.py"})
+        self.assertIn("not regular files, so not read: x.json, y.meta, z.py", graph.notes()[0])
+
+    def test_a_go_project_is_outlined_and_its_limit_is_said(self) -> None:
+        graph = self.project(
+            {
+                "go.mod": "module example.com/shop\n",
+                "main.go": 'package main\n\nimport "example.com/shop/store"\n\nfunc main() {\n\tvar s store.Ledger\n\ts.Post()\n}\n',
+                "store/ledger.go": "package store\n\ntype Ledger struct{}\n\nfunc (l *Ledger) Post() {}\n",
+            }
+        )
+        text = graph.slice(["main.go"], 500, COUNT).text
+        self.assertIn("main.go [script, ", text)
+        self.assertIn("func main()", text)
+        self.assertIn("store/ledger.go", graph.nodes["main.go"].links)
+        self.assertIn("Go files are outlined, but imports are not followed", graph.notes()[0])
+
+    def test_languages_that_are_not_read_are_named(self) -> None:
+        (note,) = self.project({"a.py": "x = 1\n", "A.java": "class A {}", "B.java": "class B {}", "c.rb": ""}).notes()
+        self.assertIn("listed by name only: 2 .java, 1 .rb", note)
+
+    def test_skipped_folders_are_named(self) -> None:
+        graph = self.project({"a.ts": "", "bin/cli.ts": "", "web/node_modules/x/i.js": "", ".git/config": ""})
+        self.assertEqual(graph.notes(), ["note: skipped as build output or dependencies: bin, web/node_modules"])
+        with self.assertRaisesRegex(FileNotFoundError, "is in bin/, which is skipped"):
+            graph.slice(["bin/cli.ts"], 500, COUNT)
+
+    def test_an_ordinary_project_has_no_notes(self) -> None:
+        self.assertEqual(self.project({"a.py": "x = 1\n", "logo.png": b"\x89PNG"}).notes(), [])
 
 
 if __name__ == "__main__":

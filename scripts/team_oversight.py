@@ -220,10 +220,15 @@ class Routine:
 def _routine(record: RoutineRecord) -> Routine:
     bot, name, prompt = (str(record.get(key) or "") for key in ("bot", "name", "prompt"))
     schedule, runs = None, None
-    if cron := record.get("cron"):
+    cron, every = record.get("cron"), record.get("every_minutes")
+    if cron is not None and not isinstance(cron, str):
+        raise ValueError(f"cron must be text such as \"0 9 * * *\", got {cron!r}")
+    if every is not None and (isinstance(every, bool) or not isinstance(every, (int, float))):
+        raise ValueError(f"every_minutes must be a number, got {every!r}")
+    if cron:
         schedule = parse_cron(cron)
         runs = schedule.runs_per_week
-    elif every := record.get("every_minutes"):
+    elif every:
         if every <= 0:
             raise ValueError("every_minutes must be positive")
         runs = 7 * 24 * 60 / every

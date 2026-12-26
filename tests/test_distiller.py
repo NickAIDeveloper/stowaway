@@ -325,6 +325,102 @@ class RefusalTests(unittest.TestCase):
             self.assertLessEqual(result.tokens, result.raw_tokens)
 
 
+# How production systems say that they broke. Each is one line that no routine log should contain.
+PRODUCTION_FAILURES = """
+pod/api-7f OOMKilled
+Killed
+Memory cgroup out of memory: Killed process 4121 (java)
+java.lang.OutOfMemoryError: Java heap space
+Request timeout after 30000ms calling payments
+upstream timed out while reading response header
+Gateway timeout
+context deadline exceeded
+rpc error: code = DeadlineExceeded desc = stream closed
+Back-off restarting failed container
+pod/web-1 CrashLoopBackOff
+pod/web-2 ImagePullBackOff
+Connection reset by peer
+connect ETIMEDOUT 10.0.0.4:5432
+read ECONNRESET
+connect ECONNREFUSED 127.0.0.1:6379
+socket hang up
+write: broken pipe
+upstream replied 502 Bad Gateway
+upstream replied 503 Service Unavailable
+upstream replied 504 Gateway Timeout
+GET /pay HTTP/1.1" 503 312
+health probe got status code 500
+Segmentation fault (core dumped)
+checksum mismatch for wheel numpy
+certificate has expired
+permission rejected by policy
+assert x == 4
+Test suite did not pass
+node worker-3 unreachable
+readiness probe: container unhealthy
+Too many open files
+disk quota exceeded
+""".strip().splitlines()
+
+
+class ProductionFailureTests(unittest.TestCase):
+    ROUTINE = [f"2026-12-27 10:{n // 60:02}:{n % 60:02} INFO request {n} served in {n % 90} ms" for n in range(600)]
+    ONCE = [f"INFO {what} started" for what in "alpha bravo delta echo foxtrot golf hotel india juliet".split()]
+
+    def test_the_word_list_knows_each_one(self) -> None:
+        for line in PRODUCTION_FAILURES:
+            with self.subTest(line=line):
+                self.assertTrue(alarm(line))
+
+    def test_each_one_survives_at_the_end_of_a_long_log(self) -> None:
+        result = distill_log("\n".join([*self.ROUTINE, *self.ONCE, *PRODUCTION_FAILURES]) + "\n", COUNT)
+        self.assertTrue(result.changed, result.reason)
+        for line in PRODUCTION_FAILURES:
+            with self.subTest(line=line):
+                self.assertIn(line, result.text)
+
+    def test_the_audit_refuses_a_digest_that_lost_one(self) -> None:
+        for line in PRODUCTION_FAILURES:
+            with self.subTest(line=line):
+                self.assertTrue(audit([*self.ROUTINE, line], "[log digest] nothing to see\n"))
+
+    def test_settings_and_counts_of_nothing_are_not_failures(self) -> None:
+        for line in (
+            "timeout: 30",
+            "connection timeout = 30s",
+            '"timeout": 30,',
+            "running with --timeout 30",
+            "request-timeout-seconds set",
+            "0 timeouts",
+            "finished with no timeout",
+            "GET /pay HTTP/1.1\" 200 312",
+            "health probe got status code 200",
+            "timeout set to 5 minutes",
+        ):
+            with self.subTest(line=line):
+                self.assertFalse(alarm(line))
+
+    def test_the_verdict_says_what_was_not_shown(self) -> None:
+        odd = [f"INFO the {word} zorbled its frobnicator" for word in "red blue green pink grey gold teal".split()]
+        result = distill_log("\n".join([*self.ROUTINE, *self.ONCE, *odd]) + "\n", COUNT)
+        self.assertEqual(result.reason, "audit passed for recognised failures; 8 other lines in 8 shapes not shown")
+        shown = distill_log("\n".join(self.ROUTINE) + "\n", COUNT)
+        self.assertEqual(shown.reason, "audit passed for recognised failures")
+
+    def test_a_level_word_is_not_part_of_the_path(self) -> None:
+        self.assertEqual(locations("ERROR src/f0.ts:12 bad thing"), [("src/f0.ts", 12)])
+        self.assertEqual(locations("Assets/My Scripts/Foo.cs(3,4): error"), [("Assets/My Scripts/Foo.cs", 3)])
+
+    def test_many_distinct_errors_scale(self) -> None:
+        rng = random.Random(4)
+        word = lambda: "".join(rng.choices("abcdefghijklmnopqrstuvwxyz", k=9))  # noqa: E731
+        lines = [f"ERROR src/{word()}.ts:{n}: {word()} rejected '{word()}'" for n in range(1, 4001)]
+        started = time.perf_counter()
+        result = distill_log("\n".join([*lines, *lines]) + "\n", COUNT)
+        self.assertTrue(result.changed, result.reason)
+        self.assertLess(time.perf_counter() - started, 20)
+
+
 class DocumentTests(unittest.TestCase):
     """Found by running the profiler on a real agent: listings and pages were folded as logs."""
 

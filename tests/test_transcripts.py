@@ -81,6 +81,100 @@ class NativePageTests(unittest.TestCase):
         self.assertEqual({s.agent for s in load([self.folder])}, {"Builder", "Tester"})
 
 
+class PageCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def save(self, name: str, *records: dict[str, object]) -> None:
+        (self.folder / name).write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+
+    @staticmethod
+    def event(kind: str, text: str, second: int, **more: object) -> dict[str, object]:
+        return {"session": "s1", "agent": "a", "kind": kind, "text": text, "ts": f"2026-01-05T09:00:{second:02}Z", **more}
+
+
+class PageFileTests(PageCase):
+    """One session saved as several files is still one session."""
+
+    def test_pages_in_separate_files_are_joined_in_order(self) -> None:
+        for name, start, stop in (("p1.json", 4, 7), ("p2.json", 2, 5), ("p3.json", 0, 3)):
+            page = {
+                "label": 'agent "A" (id-1)',
+                "messages": [message(n, "assistant", {"type": "text", "text": str(n)}) for n in range(start, stop)],
+            }
+            (self.folder / name).write_text(json.dumps(page), encoding="utf-8")
+        (session,) = load([self.folder])
+        self.assertEqual([event.text for event in session.events], list("0123456"))
+
+    def test_timed_events_are_joined_without_their_overlap(self) -> None:
+        self.save("b.jsonl", self.event("user", "hi", 1), self.event("assistant", "one", 2))
+        self.save("a.jsonl", self.event("assistant", "one", 2), self.event("assistant", "two", 3))
+        (session,) = load([self.folder])
+        self.assertEqual([event.text for event in session.events], ["hi", "one", "two"])
+
+    def test_a_page_without_the_agent_joins_the_one_that_has_it(self) -> None:
+        self.save("a.jsonl", self.event("assistant", "one", 1))
+        self.save("b.jsonl", self.event("assistant", "two", 2, agent=""))
+        (session,) = load([self.folder])
+        self.assertEqual((session.agent, session.calls), ("a", 2))
+
+    def test_two_agents_with_one_session_name_stay_apart(self) -> None:
+        self.save("a.jsonl", self.event("assistant", "one", 1))
+        self.save("b.jsonl", self.event("assistant", "two", 2, agent="b"))
+        self.assertEqual(sorted(session.agent for session in load([self.folder])), ["a", "b"])
+
+    def test_files_that_name_no_session_stay_apart(self) -> None:
+        for name in ("x/log.jsonl", "y/log.jsonl"):
+            (self.folder / name).parent.mkdir()
+            self.save(name, {"role": "assistant", "content": name})
+        self.assertEqual(len(load([self.folder])), 2)
+
+    def test_the_same_file_named_twice_is_read_once(self) -> None:
+        self.save("a.jsonl", self.event("assistant", "one", 1))
+        (session,) = load([self.folder, self.folder / "a.jsonl"])
+        self.assertEqual(session.calls, 1)
+
+
+class LeftOutTests(PageCase):
+    """Nothing is dropped in silence."""
+
+    def test_records_that_are_not_understood_are_counted(self) -> None:
+        odd = [{"kind": "tool_output", "output": "x" * 50}] * 500 + [{"role": "assistant", "content": None}]
+        self.save("a.jsonl", self.event("assistant", "one", 1), *odd)
+        notes: list[str] = []
+        (session,) = load([self.folder], notes.append)
+        self.assertEqual(session.calls, 1)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("501 records were not understood", notes[0])
+        self.assertIn("tool_output x500, assistant without text x1", notes[0])
+
+    def test_documents_are_not_transcripts(self) -> None:
+        for name, text in {
+            "README.md": "# Tool\n\n## System requirements\n\nPython 3.10.\n",
+            "guide.md": "## User guide\n\nText.\n\n## Tool\n\nText.\n",
+        }.items():
+            (self.folder / name).write_text(text, encoding="utf-8")
+        notes: list[str] = []
+        self.assertEqual(load([self.folder], notes.append), [])
+        self.assertIn("2 Markdown files", notes[0])
+
+    def test_markdown_transcripts_are_still_read(self) -> None:
+        text = "# System\nBe brief.\n## User: Ann\nhi\n## tool shell\nok\n## Relay: qa\nnote\n## Assistant (fast)\ndone\n"
+        for ending in ("\n", "\r\n"):
+            (self.folder / "m.md").write_bytes(text.replace("\n", ending).encode())
+            (session,) = load([self.folder])
+            self.assertEqual([e.kind for e in session.events], ["system", "user", "tool", "relay", "assistant"])
+            self.assertEqual((session.events[2].tool, session.events[3].sender), ("shell", "qa"))
+            self.assertEqual(session.events[4].text, "done")
+
+    def test_a_byte_order_mark_is_accepted(self) -> None:
+        line = json.dumps(self.event("assistant", "one", 1))
+        (self.folder / "a.jsonl").write_bytes(b"\xef\xbb\xbf" + line.encode())
+        self.assertEqual(len(load([self.folder])), 1)
+
+
 class FolderTests(unittest.TestCase):
     def test_links_out_of_the_folder_are_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

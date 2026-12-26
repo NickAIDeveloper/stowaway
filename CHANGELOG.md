@@ -2,6 +2,35 @@
 
 All notable changes to Stowaway are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.4] - 2026-12-27
+
+Fixes from an engineering review of 0.1.3.
+
+### Fixed
+
+- `surface` no longer defers a tool that every session used. In 0.1.3 the error came back at 3 or more sessions. A tool that was called is now deferred only when its use is below the break-even with 95% confidence.
+- `surface` counts sessions correctly. Several files from one session are joined, a transcript in which the bot never replied is not a session, and a Markdown document with a heading such as "System requirements" is not a transcript. A tool that is only mentioned no longer counts as called.
+- `surface` reads a long unbroken string in linear time. A 40 KB one took about 11 seconds and now takes milliseconds.
+- `distill-logs` recognises common production failures, including `OOMKilled`, request and gateway timeouts, connection resets, `CrashLoopBackOff`, 5xx replies, checksum mismatches, and expired certificates. Its verdict now reads "audit passed for recognised failures" and says how many other lines are not shown.
+- `lint-cache --write` never moves a table row or part of a wrapped sentence. It reports them and says why they stay. It now finds `**Queue depth:** 14`, `queue_depth: 14`, `14 jobs queued`, and similar, and leaves fixed settings alone.
+- `lint-cache --check` passes a file whose live values are in a final "Live values" section, so a file that `--write` fixed passes. A "Live values" heading inside a code fence no longer counts as that section.
+- `lint-cache - --write` prints only the rewritten prompt on stdout. The report goes to stderr.
+- `distill-manifest` skips named pipes instead of waiting on them, names the build folders it skipped, and warns about code in languages it cannot read.
+- `fleet` names the routine when `cron` or `every_minutes` has the wrong type, instead of crashing.
+- Transcript records that are not understood are counted in a warning. A UTF-8 byte-order mark is accepted, and UTF-16 text is refused with a clear message.
+- A level word is no longer read as part of a path, as in `ERROR src/a.ts:12`.
+- Logs with many different errors are digested faster.
+
+### Added
+
+- `benchmarks/run_battle.py`, the script behind the battle test. CI runs it and compares every published number. The test is now called separate, not independent, because the project wrote it.
+- `stowaway --version` and `python -m stowaway`.
+- Outlines for Go files.
+
+### Changed
+
+- The recorded numbers for the tool-definition benchmark, the public logs, and the battle test were measured again.
+
 ## [0.1.3] - 2026-12-27
 
 Two fixes found by an independent battle test on five new synthetic workloads.

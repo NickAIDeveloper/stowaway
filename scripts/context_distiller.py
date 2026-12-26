@@ -58,7 +58,9 @@ _NAME: Final = r"[\w@+~-]+\.[A-Za-z][A-Za-z0-9]{0,11}"
 _FILE: Final = (
     # Unity allows "Assets/My Scripts/Foo.cs". Accept spaces only in a folder name, only at the
     # start of a line, so that "unused variable x at src/a.cpp:12" keeps its message.
-    rf"^\s*(?:[A-Za-z]:[\\/])?(?:[\w.@+~-]+[\\/]|[\w@+~-]+(?: [\w@+~-]+)+[\\/])+(?:[\w.@+~-]+\.)?{_NAME}"
+    # A leading level word belongs to the message: "ERROR src/a.ts:12".
+    rf"^\s*(?!(?:ERROR|ERR|FATAL|FAIL|FAILED|WARN|WARNING|INFO|DEBUG|TRACE) )"
+    rf"(?:[A-Za-z]:[\\/])?(?:[\w.@+~-]+[\\/]|[\w@+~-]+(?: [\w@+~-]+)+[\\/])+(?:[\w.@+~-]+\.)?{_NAME}"
     # The lookbehind starts each search at the front of a path, not once per letter of it.
     rf"|(?<![\w.@+~/\\-])(?:[A-Za-z]:[\\/]|[a-z]{{1,12}}://)?[\w.@+~/\\-]*?{_NAME}"
 )
@@ -69,7 +71,9 @@ _LOCATION: Final = re.compile(
 )
 _ERROR: Final = re.compile(
     r"\b(?:errors?|fatal|fail(?:ed|ures?|s)?|panic(?:ked)?|exception|\w+(?:Error|Exception)|segfault"
-    r"|segmentation fault|bus error|core dumped|stack overflow|out of memory|SIG(?:SEGV|ABRT|BUS|ILL|FPE|KILL)"
+    r"|segmentation fault|bus error|core dumped|stack overflow|out of memory|OOMKilled|CrashLoopBackOff|DeadlineExceeded"
+    r"|(?:Err)?ImagePull(?:BackOff)?|E(?:TIMEDOUT|CONN(?:RESET|REFUSED|ABORTED))|connection (?:reset|refused|timed out)"
+    r"|(?:request|gateway|connection) time-?out(?=\s*$|\s+(?!\d|is\b|of\b|set\b)\w)|50\d (?:bad gateway|service unavailable|gateway time-?out|internal server error)|SIG(?:SEGV|ABRT|BUS|ILL|FPE|KILL)"
     r"|undefined (?:reference|symbols?)|unresolved external|multiple definition|ld returned|critical(?=\s?[:\]])"
     r"|(?-i:CRITICAL|CRIT|EMERG|ALERT|ERR))\b"
     r"|\bERR!|^E\s{2,}|\bTraceback \(most recent call last\)|\bld(?:\.\w{1,8})?: (?!warning)|\*\*\* \[|^not ok\b"
@@ -397,6 +401,12 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[^\W\d]{4,}", text))
 
 
+def _together(groups: list[set[int]]) -> bool:
+    """Is some entry in every group? Starting from the smallest keeps a long log cheap."""
+    first, *others = sorted(groups, key=len)
+    return any(all(entry in group for group in others) for entry in first)
+
+
 def unprinted(raw_lines: list[str], digest_text: str) -> list[str]:
     """Lines that alarm() objects to and the printed digest does not account for.
 
@@ -446,7 +456,7 @@ def unprinted(raw_lines: list[str], digest_text: str) -> list[str]:
     missing = [
         line
         for words, line in needed.items()
-        if words and not set.intersection(*(holders.get(w, set()) for w in words))
+        if words and not _together([holders.get(word, set()) for word in words])
     ]
     if shown < expected:
         missing.append(f"{expected} suspicious lines, digest accounts for {shown}")
@@ -457,6 +467,8 @@ def audit(raw_lines: list[str], digest_text: str) -> list[str]:
     """List the evidence in the raw log that a reader of the digest could not find."""
     missing = unprinted(raw_lines, digest_text)
     printed = read_places(digest_text)
+    # Most names are a word of their own, with or without quotes, so ask this before searching the text.
+    words = {word.strip("'\"`:,.()") for word in digest_text.split()}
     counts: Counter[str] = Counter()
     in_stack = False
     for line in raw_lines:
@@ -478,7 +490,7 @@ def audit(raw_lines: list[str], digest_text: str) -> list[str]:
         if level == "error":
             body = _LOCATION.sub("", _CLOCK.sub("", line))
             missing += [
-                v[1:-1] for v in _VARIABLE.findall(body) if v.startswith(_QUOTES) and v[1:-1] not in digest_text
+                v[1:-1] for v in _VARIABLE.findall(body) if v.startswith(_QUOTES) and v[1:-1] not in words and v[1:-1] not in digest_text
             ]
     for name, expected in counts.items():
         shown = sum(int(n) for n in re.findall(rf"^{name} x(\d+) ", digest_text, re.MULTILINE))
@@ -550,16 +562,14 @@ def distill_log(text: str, count: TokenCounter, *, source: str = "stdin", quiet_
         out.append(f"outcomes: {len(dropped)} earlier ones without a failure are not shown")
     out += [f"outcome L{number}: {body}" for body, number in outcomes.items() if body not in dropped]
     for level in ("error", "warning", "check"):
-        printed: list[tuple[object, Problem]] = []
+        printed: dict[str, Problem] = {}  # the first problem with each footprint
         for problem in problems:
             if problem.severity == level:
-                footprint = _footprint(problem)
-                twin = next(
-                    (p for f, p in printed if f == footprint and any(v.places for v in p.variants.values())), None
-                )
+                footprint = repr(_footprint(problem))
+                twin = printed.get(footprint)
                 out += _print_problem(problem, twin)
-                if twin is None:
-                    printed.append((footprint, problem))
+                if twin is None and any(variant.places for variant in problem.variants.values()):
+                    printed[footprint] = problem
     shown = [(shape, times) for shape, times in quiet.most_common(quiet_templates) if times > 1]
     for shape, times in shown:
         number, body = example[shape]
@@ -568,7 +578,8 @@ def distill_log(text: str, count: TokenCounter, *, source: str = "stdin", quiet_
     common = {shape for shape, _ in shown}
     rare = [shape for shape, times in quiet.items() if times == 1 and shape not in common][:quiet_templates]
     out += [f"once L{example[shape][0]}: {example[shape][1][:160]}" for shape in rare]
-    if hidden := [times for shape, times in quiet.items() if shape not in common and shape not in rare]:
+    shown_shapes = common | set(rare)
+    if hidden := [times for shape, times in quiet.items() if shape not in shown_shapes]:
         out.append(f"info: {sum(hidden)} more lines in {len(hidden)} other shapes, not shown")
 
     digest_text = "\n".join(out) + "\n"
@@ -578,4 +589,8 @@ def distill_log(text: str, count: TokenCounter, *, source: str = "stdin", quiet_
     tokens = count(digest_text)
     if tokens >= raw_tokens:
         return unchanged("the digest would be larger")
-    return Distilled(digest_text, raw_tokens, tokens, True, "audit passed")
+    # The audit vouches for lines that report trouble in words it knows, and for nothing else.
+    reason = "audit passed for recognised failures"
+    if hidden:
+        reason += f"; {sum(hidden):,} other lines in {len(hidden)} shapes not shown"
+    return Distilled(digest_text, raw_tokens, tokens, True, reason)

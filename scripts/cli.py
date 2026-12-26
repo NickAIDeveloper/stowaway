@@ -28,20 +28,25 @@ from team_oversight import audit_fleet, fleet_report, gather_evidence, load_rout
 from transcripts import infer_senders, load
 from waste_profiler import profile, progress, report, summary
 
+VERSION = "0.1.4"  # pyproject.toml says the same, and a test keeps them equal
+
 
 def _read(source: str) -> str:
-    if source == "-":
-        return sys.stdin.buffer.read().decode("utf-8", "replace")
-    return Path(source).read_text(encoding="utf-8", errors="replace")
+    data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ValueError(f"{source} is UTF-16 text. Save it as UTF-8 first")
+    text = data.decode("utf-8", "replace")
+    # A file is read with universal newlines. A pipe is left as it came.
+    return text if source == "-" else text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _read_exact(name: str) -> tuple[str, str]:
     """Text to be edited and written back, with its line ending. Refuses what it could not restore."""
     path = Path(name)
-    if path.is_symlink():
+    if name != "-" and path.is_symlink():
         raise ValueError(f"{name} is a symlink; nothing was written. Name the real file")
     try:
-        text = path.read_bytes().decode("utf-8")
+        text = (sys.stdin.buffer.read() if name == "-" else path.read_bytes()).decode("utf-8")
     except UnicodeDecodeError as error:
         raise ValueError(f"{name} is not UTF-8 text (byte {error.start}); nothing was written") from error
     crlf = text.count("\r\n")
@@ -68,7 +73,7 @@ OUT_OF_STEP = 3  # the exit code for a handoff whose result is not the sender's 
 
 def cmd_profile(args: argparse.Namespace) -> int:
     count = TokenCounter(args.counter)
-    sessions = load(args.paths)
+    sessions = load(args.paths, _note)
     if not sessions:
         _note("no transcript events found")
         return 2
@@ -101,7 +106,7 @@ def cmd_fleet(args: argparse.Namespace) -> int:
     count = TokenCounter(args.counter)
     routines = load_routines(args.file)
     pricing = Pricing(_prices(args), count)
-    evidence = gather_evidence(load(args.transcripts), pricing) if args.transcripts else None
+    evidence = gather_evidence(load(args.transcripts, _note), pricing) if args.transcripts else None
     print(fleet_report(routines, audit_fleet(routines, count, evidence), top=args.top), end="")
     return 0
 
@@ -114,12 +119,14 @@ def cmd_surface(args: argparse.Namespace) -> int:
             return 2
         print(compare_catalogs(_read(args.against), _read(args.paths[0]), count))
         return 0
-    sessions = load(args.transcripts) if args.transcripts else []
+    sessions = load(args.transcripts, _note) if args.transcripts else []
     if args.agent:
         sessions = [s for s in sessions if s.agent == args.agent]
         if not sessions:
             _note(f"no transcripts for {args.agent}")
             return 2
+    if silent := sum(not session.calls for session in sessions):
+        _note(f"{silent} transcripts without a reply from the bot are not counted as sessions")
     result = audit_surface(load_catalog(args.paths), count, sessions, prices=_prices(args))
     print(surface_report(result, top=args.top), end="")
     return 0
@@ -129,33 +136,37 @@ def cmd_lint(args: argparse.Namespace) -> int:
     count = TokenCounter(args.counter)
     failed = False
     for name in args.files:
-        text, ending = _read_exact(name) if args.write and name != "-" else (_read(name), "\n")
+        text, ending = _read_exact(name) if args.write else (_read(name), "\n")
+        # With "- --write" stdout is the rewritten prompt and nothing else.
+        say = _note if args.write and name == "-" else print
         mark = "\ufeff" if text.startswith("\ufeff") else ""  # Windows editors write one; it must stay first
         text = text.removeprefix(mark)
         if args.against:
             gap = compare(_read(args.against), text, count)
             if gap is None:
-                print(f"{name}: byte-identical to {args.against}")
+                say(f"{name}: byte-identical to {args.against}")
                 continue
             failed = True
-            print(f"{name}:{gap.line}: diverges. {gap.cached_tokens:,} of {gap.tokens:,} tokens stay cached.")
-            print(f"  was: {gap.before}\n  now: {gap.after}")
+            say(f"{name}:{gap.line}: diverges. {gap.cached_tokens:,} of {gap.tokens:,} tokens stay cached.")
+            say(f"  was: {gap.before}\n  now: {gap.after}")
             continue
         result = lint(text, count)
         failed |= bool(result.findings)
-        print(
+        say(
             f"{name}: cache stability {result.stability:.2f}, {result.stability_after:.2f} after the rewrite ({result.tokens:,} tokens)"
         )
         for finding in result.findings:
-            print(
+            say(
                 f"  L{finding.line} {finding.rule}: {finding.text!r}. {finding.why} ({finding.tokens_behind:,} tokens behind it)"
+                + (f". --write leaves it here: {finding.stays}" if finding.stays else "")
             )
-        if args.write and result.layout != text:
-            if name == "-":
-                print(result.layout, end="")
-            else:
-                merkle.write_atomic(Path(name), (mark + result.layout.replace("\n", ending)).encode())
-                _note(f"rewrote {name}")
+        if args.write and name == "-":
+            sys.stdout.flush()
+            sys.stdout.buffer.write((mark + result.layout.replace("\n", ending)).encode())
+            sys.stdout.buffer.flush()
+        elif args.write and result.layout != text:
+            merkle.write_atomic(Path(name), (mark + result.layout.replace("\n", ending)).encode())
+            _note(f"rewrote {name}")
     return 1 if failed and args.check else 0
 
 
@@ -178,6 +189,8 @@ def cmd_manifest(args: argparse.Namespace) -> int:
     result = ProjectGraph(args.root).slice(args.focus, args.budget, count)
     print(result.text, end="")
     _note(f"[{len(result.graph.nodes)} files in {result.tokens:,} tokens, budget {args.budget:,}]")
+    for warning in result.graph.notes():
+        _note(warning)
     if result.over_budget:
         _note("over budget: the required part alone does not fit. Raise --budget or narrow --focus.")
         return 1
@@ -293,6 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stowaway", description="Find the tokens riding free in your agent team, and put them off."
     )
+    parser.add_argument("--version", action="version", version=f"stowaway {VERSION}")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--counter", choices=("auto", "estimate", "tiktoken"), default="auto")
     commands = parser.add_subparsers(dest="command", required=True)

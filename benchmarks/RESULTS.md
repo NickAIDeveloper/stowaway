@@ -15,7 +15,7 @@ The workloads are synthetic and seeded. The dollar figures are a replay at grok-
 | Same session, already grepping and minifying | $0.45 | $0.14 | -70.0% | the fairer comparison |
 | Team of 7 bots, 154 calls, pasted logs | $1.63 | $0.36 | -78.0% | replayed, fixes re-priced in turn |
 | Same team, logs already trimmed | $0.71 | $0.35 | -50.9% | the fairer comparison |
-| 72 tool definitions, per session | $0.1614 | $0.0464 | -71.3% | priced on 200 sessions the choice had not seen |
+| 72 tool definitions, per session | $0.1614 | $0.0451 | -72.1% | priced on 200 sessions the choice had not seen |
 | Routine prompt shared between runs | 1.3% | 97.1% | | measured on 24 consecutive renderings |
 
 ### Build log: what each method keeps
@@ -85,13 +85,13 @@ Sensitivity of the team saving to the two assumptions that matter:
 
 ### Tool definitions
 
-72 synthetic tools, 16,141 tokens. The audit saw 40 sessions and chose 68 tools to load on demand. Each policy was then priced call by call on 200 other sessions.
+72 synthetic tools, 16,141 tokens. The audit saw 40 sessions and chose 65 tools to load on demand. Each policy was then priced call by call on 200 other sessions.
 
 | Policy | Cost per session |
 |---|---:|
 | keep every definition pinned | $0.1614 |
 | load every definition on demand | $0.0587 |
-| Stowaway's choice | $0.0464 |
+| Stowaway's choice | $0.0451 |
 
 ## Counted with estimate
 
@@ -104,7 +104,7 @@ Sensitivity of the team saving to the two assumptions that matter:
 | Same session, already grepping and minifying | $0.45 | $0.13 | -70.2% | the fairer comparison |
 | Team of 7 bots, 154 calls, pasted logs | $1.56 | $0.34 | -78.1% | replayed, fixes re-priced in turn |
 | Same team, logs already trimmed | $0.68 | $0.33 | -51.2% | the fairer comparison |
-| 72 tool definitions, per session | $0.1791 | $0.0486 | -72.8% | priced on 200 sessions the choice had not seen |
+| 72 tool definitions, per session | $0.1791 | $0.0490 | -72.7% | priced on 200 sessions the choice had not seen |
 | Routine prompt shared between runs | 1.1% | 97.4% | | measured on 24 consecutive renderings |
 
 ### Build log: what each method keeps
@@ -174,13 +174,13 @@ Sensitivity of the team saving to the two assumptions that matter:
 
 ### Tool definitions
 
-72 synthetic tools, 17,913 tokens. The audit saw 40 sessions and chose 68 tools to load on demand. Each policy was then priced call by call on 200 other sessions.
+72 synthetic tools, 17,913 tokens. The audit saw 40 sessions and chose 67 tools to load on demand. Each policy was then priced call by call on 200 other sessions.
 
 | Policy | Cost per session |
 |---|---:|
 | keep every definition pinned | $0.1791 |
 | load every definition on demand | $0.0607 |
-| Stowaway's choice | $0.0486 |
+| Stowaway's choice | $0.0490 |
 
 ## When the answer is no
 

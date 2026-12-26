@@ -109,7 +109,7 @@ def loghub() -> list[tuple[str, int, int, str, bool]]:
         m = re.match(r"^\| ([\w]+) \| ([\d,]+) \| ([\d,]+) \| ([\d.]+%) \| (.+) \|$", line)
         if m and m.group(1) != "Log":
             name, tokens, digest, smaller, outcome = m.groups()
-            rows.append((name, int(tokens.replace(",", "")), int(digest.replace(",", "")), smaller, outcome.strip() == "audit passed"))
+            rows.append((name, int(tokens.replace(",", "")), int(digest.replace(",", "")), smaller, outcome.strip().startswith("audit passed")))
     return rows
 
 
@@ -211,9 +211,9 @@ def draw_battle() -> None:
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
     ax.spines["bottom"].set_color("#D9D2C3")
-    fig.suptitle("Independent battle test: five new synthetic workloads", x=0.04, y=0.955, ha="left",
+    fig.suptitle("Separate battle test: five synthetic workloads", x=0.04, y=0.955, ha="left",
                  fontsize=16, fontweight="bold", color=NAVY)
-    fig.text(0.04, 0.895, "Independent synthetic battle test (v0.1.3, tiktoken/o200k_base)", ha="left", fontsize=10.5, color=MUTED)
+    fig.text(0.04, 0.895, "Separate synthetic battle test (v0.1.4, tiktoken/o200k_base)", ha="left", fontsize=10.5, color=MUTED)
     fig.subplots_adjust(left=0.22, right=0.96, top=0.86, bottom=0.10)
     fig.savefig(ASSETS / "battle-test-results.png", dpi=180, facecolor=CARD)
     plt.close(fig)

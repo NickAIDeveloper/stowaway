@@ -128,6 +128,18 @@ class DocsTests(unittest.TestCase):
         )
         self.assertIn(f"{len(papers)} arXiv papers", (ROOT / "README.md").read_text(encoding="utf-8"))
 
+    def test_readme_repeats_the_battle_test_page(self) -> None:
+        # CI runs run_battle.py --check, which compares the page with a fresh run.
+        page = (ROOT / "benchmarks" / "BATTLE_TEST.md").read_text(encoding="utf-8")
+        table = page.split("<!-- battle-test -->")[1].split("<!-- /battle-test -->")[0]
+        section = (ROOT / "README.md").read_text(encoding="utf-8").split("### Separate battle test")[1].split("\n## ")[0]
+        numbers = set(re.findall(r"\d{1,3}(?:,\d{3})+(?=[^-])|\d+\.\d\d%", table))  # not the 4,000-token budget
+        self.assertGreater(len(numbers), 12)
+        for number in numbers:
+            self.assertIn(number, section)
+        for text in (page, section):
+            self.assertNotRegex(text, r"(?i)\bindependent")
+
     def test_readme_shows_the_recorded_headline(self) -> None:
         import run_benchmarks
 

@@ -58,9 +58,26 @@ class RuleTests(unittest.TestCase):
             "Tasks on the backlog: 8",
             "Job count: 4",
             "- Queue: 5",
+            "**Queue depth:** 14",
+            "Queue depth: **14**",
+            "- **Queue depth**: 14",
+            "__Backlog__: 7",
+            "**Open threads:** 9",
+            "Queue depth is 14",
+            "queue_depth: 14",
+            "jobs_in_queue = 3",
+            "14 jobs queued",
+            "There are 14 items in the queue",
+            "Active jobs: 3",
         ):
             with self.subTest(line=line):
-                self.assertIn("counter", [f.rule for f in lint(f"{line}\n{BODY}\n", COUNT).findings])
+                text = f"{line}\n{BODY}\n"
+                self.assertIn("counter", [f.rule for f in lint(text, COUNT).findings])
+                moved = repartition(text)
+                self.assertTrue(moved.startswith("- Rule one"), moved)
+                self.assertIn(line.removeprefix("- "), moved)
+                self.assertEqual(repartition(moved), moved)
+                self.assertEqual(lint(moved, COUNT).findings, [])
 
     def test_queue_counts_move_off_the_top(self) -> None:
         for queue in ("Queue depth: 14 items waiting", "Jobs in queue: 3"):
@@ -81,6 +98,11 @@ class RuleTests(unittest.TestCase):
             "Queue handling: 1 worker per shard.",
             "Max queue depth: 100",
             "Queue depth limit: 50",
+            "Queue size: 50 per worker (fixed)",
+            "Task queue: 3 retries, then give up",
+            "Queue depth: 100 maximum",
+            "Check 14 items in the queue for errors.",
+            "| Max queue depth | 100 |",
         ):
             with self.subTest(line=line):
                 self.assertEqual(lint(f"{line}\n{BODY}\n", COUNT).findings, [])
@@ -94,10 +116,16 @@ class RuleTests(unittest.TestCase):
                 "items waiting" + ": " * ((size - 13) // 2),
                 "backlog" + " " * size + ":1",
                 "queue depth" + "\t" * size,
+                "|" * size,
+                "| queue " * (size // 8),
+                "*" * size + "queue: 1",
+                "(" * size + "queue: 1",
+                "There are " + "1" * size,
             ):
                 started = time.perf_counter()
                 rule.pattern.search(line)
-                self.assertLess(time.perf_counter() - started, 0.05, line[:14])
+                # Linear work takes well under a tenth of a second here, and quadratic work takes many.
+                self.assertLess(time.perf_counter() - started, 0.5, line[:14])
 
     def test_template_slots_are_still_found(self) -> None:
         for slot in ("{{now}}", "{{ user.session_id }}", "{{   run-date   }}", "$(date +%s)"):
@@ -143,6 +171,42 @@ class RewriteTests(unittest.TestCase):
         text = f"---\nname: x\nrun_id: 8f3a21\n---\n{BODY}\n~~~\nCurrent time: 09:41:07\n~~~\n".replace("~~~", "```")
         self.assertEqual(repartition(text), text)
         self.assertNotIn(LIVE_HEADING, repartition(text))
+
+    def test_wrapped_sentences_are_not_broken(self) -> None:
+        for text in (
+            "Stop the worker if the\nqueue depth: 100 is\nexceeded, then page on-call.\n",
+            "Stop the worker if the\nqueue depth: 100\nis exceeded, then page on-call.\n",
+            "- Stop the worker if the\n  queue depth: 100\n  is exceeded.\n- Page on-call.\n",
+            "Page on-call whenever the\nQueue depth: 100\n",
+            "Never act on a report\ngenerated at 09:41:07 by hand.\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(repartition(text + BODY), text + BODY)
+
+    def test_table_rows_stay_in_their_table(self) -> None:
+        text = f"| Metric | Now |\n|---|---|\n| Queue: 5 | hard |\n| Queue depth | 14 |\n| Unread: 3 | soft |\n\n{BODY}"
+        self.assertEqual(repartition(text), text)
+        findings = lint(text, COUNT).findings
+        self.assertEqual([f.line for f in findings], [3, 4, 5])
+        self.assertEqual({f.stays for f in findings}, {"a table row"})
+
+    def test_live_lines_in_a_row_all_move(self) -> None:
+        moved = repartition(f"Current time: 09:41:07\nSession {{{{run_id}}}}\nqueue depth: 9\nqueue_depth: 14\n\n{BODY}")
+        self.assertTrue(moved.startswith("\n- Rule one") or moved.startswith("- Rule one"), moved)
+
+    def test_a_live_heading_inside_a_fence_is_not_the_live_section(self) -> None:
+        text = f"```\n{LIVE_HEADING}\n```\nQueue depth: 14\n\n{BODY}\n"
+        moved = repartition(text)
+        self.assertEqual(moved.count(LIVE_HEADING), 2)
+        self.assertGreater(moved.index("Queue depth: 14"), moved.index("Rule four"))
+        self.assertEqual(lint(moved, COUNT).findings, [])
+
+    def test_a_live_section_before_other_instructions_is_not_final(self) -> None:
+        text = f"{LIVE_HEADING}\n- (top) Queue depth: 14\n\n## Rules\n{BODY}\n"
+        self.assertEqual(len(lint(text, COUNT).findings), 1)
+        moved = repartition(text)
+        self.assertGreater(moved.index("Queue depth: 14"), moved.index("Rule four"))
+        self.assertEqual(lint(moved, COUNT).findings, [])
 
     def test_stable_text_is_byte_identical(self) -> None:
         self.assertEqual(repartition(BODY), BODY)

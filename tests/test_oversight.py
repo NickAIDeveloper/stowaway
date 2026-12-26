@@ -148,6 +148,11 @@ class FleetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load({"routines": "none"})
 
+    def test_values_of_the_wrong_type_name_the_routine(self) -> None:
+        for record in ({"cron": 5}, {"cron": 0}, {"cron": ["0 9 * * *"]}, {"every_minutes": "15"}, {"every_minutes": True}):
+            with self.subTest(record=record), self.assertRaisesRegex(ValueError, "routine 1: (cron|every_minutes) must be"):
+                self.load([record])
+
     def test_yield_comes_from_transcripts(self) -> None:
         def run(n: int, reply: str) -> Session:
             return Session(

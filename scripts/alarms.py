@@ -23,6 +23,9 @@ _WORDS: Final = _COUNTED | frozenset(
     killed oom corrupt corrupted corruption undefined unresolved unhandled uncaught
     cannot unable denied refused deadlock warn errored terminate terminated evicted crashloopbackoff
     sanitizer violation
+    oomkilled deadlineexceeded imagepullbackoff errimagepull backoff timedout
+    mismatch mismatched mismatches expired exceeded exceeds rejected unauthorized forbidden
+    unreachable unavailable unhealthy preempted invalid assert
     """.split()
 )
 _ENDINGS: Final = ("error", "exception", "failure", "sanitizer")
@@ -34,6 +37,13 @@ _PHRASES: Final = re.compile(
     r"|(?<!\w)ld(?:\.(?:lld|gold|bfd))?: |\*\*\* |\berr!"
     r"|\bexit(?:ed|s)?(?: with)?(?: (?:code|status|value))? ?[:=]? ?(?:-?0*[1-9]|0x0*[1-9a-f])"
     r"|\bsignal:? ?[1-9]|[\u2717\u2718\u2716\u2715\u274c]"
+    # Production failures: the network, the cluster, and the gateway in front of it.
+    r"|connection (?:was |is |has been )?(?:reset|closed by|lost|dropped)|reset by peer|broken pipe|socket hang up"
+    r"|bad gateway|internal server error|too many (?:requests|open files)|read-only file system|quota exceeded"
+    r"|\bstatus(?: code)?[\"']?\s?[:=]?\s?5\d\d\b|\bhttp/\d(?:\.\d)?\"? 5\d\d\b|back-off (?:restarting|pulling)"
+    r"|\b(?:did not|didn't|does not|doesn't|do not|don't) (?:pass|complete|finish|start|respond|match|exist|converge|succeed)\b"
+    # "Request timeout after 30 s" is a failure. "timeout: 30", "--timeout 30" and "no timeout" are not.
+    r"|(?<![\w-])(?<!\bno )(?<!\b0 )time-?out(?![\w-])(?![\"']?\s{0,4}(?:[:=]|is|of|set to|set)?\s{0,4}[\"']?\d)"
 )
 # Formats that give the level as one letter: pytest, glog and klog, and both logcat layouts.
 _LETTER: Final = re.compile(

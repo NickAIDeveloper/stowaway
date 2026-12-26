@@ -22,6 +22,7 @@ description is standing cost, and the advice is limited to near-duplicates.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
@@ -37,10 +38,22 @@ from transcripts import Session
 # Deferring needs one search tool in the prompt. The saving has to cover it.
 SEARCH_TOOL_TOKENS: Final = 150
 
-# Below this many observed sessions, Laplace's rule keeps even a tool used in every session
-# near one half (2/3 after one session, 3/4 after two), which can sit under the deferral
-# threshold. A tool that was actually called is then kept pinned, and the estimates are tentative.
+# With fewer observed sessions than this, every tool that was called stays pinned and the report
+# says that its estimates are tentative.
 SMALL_SAMPLE: Final = 3
+# One-sided 95% confidence. See highest_plausible_use.
+CONFIDENCE_Z: Final = 1.645
+
+# How a call looks inside an assistant message. A bare mention such as "I will not use idle_1(x)" is
+# not one. The lookbehind starts each search at the front of a name. Without it, a long unbroken
+# string is searched again from each of its characters, and 40 KB takes 11 seconds.
+_CALL: Final = re.compile(
+    # name({...}), name("..."), name(), name(key=1), or anything called at the start of a line
+    r"(?<![\w.-])([\w.-]+)\((?=\s{0,20}(?:[\[{\"')]|\\\"|\w{1,60}=))|^[ \t]{0,20}([\w.-]+)\("
+    # A tool reached through a wrapper shows up only as a value in the wrapper's arguments.
+    r"|\"(?:tool|function|action|name|(?:tool|function|recipient)_?name)\\?\"\s{0,20}:\s{0,20}\\?\"([\w.-]+)\\?\"",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 class CatalogError(ValueError):
@@ -145,9 +158,25 @@ class Usage:
         """Calls a loaded copy would ride, with halfway through a session as the opening guess."""
         return (self.rides.get(name, 0.0) + (self.calls + 1) / 2) / (self.used_in.get(name, 0) + 1)
 
+    def highest_plausible_use(self, name: str) -> float:
+        """Upper end of the use rate the sessions still allow, by Wilson's 95% one-sided bound.
+
+        Laplace's rule is a fair guess and a poor verdict: a tool used in 3 of 3 sessions scores 80%.
+        This bound is 1 for a tool used in every session, however many there are, and closes in on the
+        observed rate as sessions accumulate.
+        """
+        n, used = self.sessions, self.used_in.get(name, 0)
+        if used >= n:
+            return 1.0
+        rate, z2 = used / n, CONFIDENCE_Z**2
+        spread = CONFIDENCE_Z * math.sqrt(rate * (1 - rate) / n + z2 / (4 * n * n))
+        return (rate + z2 / (2 * n) + spread) / (1 + z2 / n)
+
 
 def observe(sessions: Sequence[Session], items: Sequence[Item], count: TokenCounter) -> Usage:
     names = {item.name for item in items}
+    # A transcript in which the bot never spoke made no calls, so it says nothing about its tools.
+    sessions = [session for session in sessions if session.calls]
     used: dict[str, int] = defaultdict(int)
     rides: dict[str, float] = defaultdict(float)
     calls, context = 0, 0
@@ -157,8 +186,7 @@ def observe(sessions: Sequence[Session], items: Sequence[Item], count: TokenCoun
             if event.kind == "assistant":
                 call += 1
                 context += size
-                # A tool reached through a wrapper shows up only in the wrapper's arguments.
-                for name in names & set(re.findall(r'[\w.-]+(?=\()|(?<=")[\w.-]+(?=")', event.text)):
+                for name in names & {name for groups in _CALL.findall(event.text) for name in groups if name}:
                     first.setdefault(name, call)
             elif event.tool in names:
                 first.setdefault(event.tool, max(1, call))
@@ -183,7 +211,7 @@ class Verdict:
     threshold: float
     saving: float  # uncached-token units per session; positive only when deferring wins
     used_in: int = 0  # observed sessions that called this tool
-    held: bool = False  # called in a small sample, so kept pinned whatever the estimate says
+    held: bool = False  # used too often, or seen too little, to defer whatever the estimate says
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,7 +238,7 @@ class SurfaceReport:
 
     @property
     def held(self) -> list[Verdict]:
-        """Tools kept pinned only because a small sample saw them called."""
+        """Tools the estimate alone would defer, kept pinned because the sessions do not support it."""
         return [v for v in self.verdicts if v.held]
 
 
@@ -258,7 +286,10 @@ def audit_surface(
         )
         seen = usage.used_in.get(item.name, 0)
         saving = choice.pin - choice.defer
-        held = 0 < usage.sessions < SMALL_SAMPLE and seen > 0 and saving > 0
+        # Defer a tool that was called only when the sessions rule out use at the break-even rate. A
+        # tool called in every session is never deferred: that would add a lookup to every session.
+        doubtful = usage.sessions < SMALL_SAMPLE or usage.highest_plausible_use(item.name) >= choice.threshold
+        held = seen > 0 and saving > 0 and doubtful
         verdicts.append(Verdict(item, tokens, use, choice.threshold, 0.0 if held else saving, seen, held))
     # Held tools have a saving of zero, so they are not counted as money saved by deferring.
     saved = sum(v.saving for v in verdicts if v.saving > 0) - SEARCH_TOOL_TOKENS * carried
@@ -291,6 +322,11 @@ def surface_report(result: SurfaceReport, *, top: int = 10) -> str:
         rows.append(
             f"Only {sessions} observed, so the use estimates are tentative. "
             f"{called} tools were called in the observed sessions and stay pinned."
+        )
+    elif result.held:
+        rows.append(
+            f"{len(result.held)} called tools stay pinned although the estimate alone would defer them: "
+            "they were used in every session, or often enough that deferring could cost more."
         )
     if deferred := result.deferred:
         rows.append(

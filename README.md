@@ -24,7 +24,7 @@ Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
 - [What to say to Stowaway](#what-to-say-to-stowaway)
 - [Command line tools](#command-line-tools)
 - [Benchmarks (synthetic)](#benchmarks-synthetic)
-- [Independent battle test](#independent-battle-test)
+- [Separate battle test](#separate-battle-test)
 - [How it oversees a whole team](#how-it-oversees-a-whole-team)
 - [What is different](#what-is-different)
 - [What we borrowed vs. what is novel](#what-we-borrowed-vs-what-is-novel)
@@ -37,7 +37,7 @@ Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
 Clone the tagged release. Python 3.10 or newer is enough. Nothing else is required.
 
 ```bash
-git clone --branch v0.1.3 --depth 1 https://github.com/NickAIDeveloper/stowaway
+git clone --branch v0.1.4 --depth 1 https://github.com/NickAIDeveloper/stowaway
 cd stowaway
 python3 scripts/cli.py benchmark
 ```
@@ -152,7 +152,7 @@ python3 scripts/cli.py route delegate --hub-context 60000 --calls-after 20 --wor
 | Same session, already grepping and minifying | $0.45 | $0.14 | -70.0% | the fairer comparison |
 | Team of 7 bots, 154 calls, pasted logs | $1.63 | $0.36 | -78.0% | replayed, fixes re-priced in turn |
 | Same team, logs already trimmed | $0.71 | $0.35 | -50.9% | the fairer comparison |
-| 72 tool definitions, per session | $0.1614 | $0.0464 | -71.3% | priced on 200 sessions the choice had not seen |
+| 72 tool definitions, per session | $0.1614 | $0.0451 | -72.1% | priced on 200 sessions the choice had not seen |
 | Routine prompt shared between runs | 1.3% | 97.1% | | measured on 24 consecutive renderings |
 <!-- /benchmarks -->
 
@@ -168,31 +168,31 @@ Read these numbers with care:
 - Dollars are a replay at grok-4.7 list prices. They are not a bill. Grok Bot plans draw on a weekly usage pool, so expect a direction, not a refund.
 - No language model ran, so task success was not measured. Yang et al. (2026) and Satish et al. (2026) both show that shorter context can change what an agent does next.
 - "Raw habits" means pasting whole logs. If your team already runs `grep`, look at the fairer rows.
-- The tool row compares with keeping every definition pinned. Against a platform that already loads every tool on demand, the choice saved 21%.
+- The tool row compares with keeping every definition pinned. Against a platform that already loads every tool on demand, the choice saved 23%.
 
 We also ran the tools on [public data we did not write](benchmarks/REAL_WORLD.md): 16 system logs, and 133 Godot projects. The digest passed its own audit on 15 logs and refused one.
 
 <p align="center">
-  <img src="docs/assets/loghub-compression.png" alt="Horizontal bar chart of 16 public Loghub logs of 2,000 lines each, showing how much smaller each digest is. 15 logs passed the audit, from BGL at 56.3% smaller to OpenStack at 99.4% smaller. HPC was refused and returned unchanged, 0.0% smaller." width="100%">
+  <img src="docs/assets/loghub-compression.png" alt="Horizontal bar chart of 16 public Loghub logs of 2,000 lines each, showing how much smaller each digest is. 15 logs passed the audit, from BGL at 55.3% smaller to OpenStack at 99.3% smaller. HPC was refused and returned unchanged, 0.0% smaller." width="100%">
 </p>
 
-### Independent battle test
+### Separate battle test
 
-After `v0.1.2` shipped, Stowaway was run against five brand-new synthetic workloads that its own benchmarks do not use, counted with `tiktoken` (`o200k_base`). That run found two small gaps, and `v0.1.3` fixes both.
+Five more synthetic workloads, which the benchmarks above do not use, have their own script and seed. The project wrote them too, so this is a separate test and not an outside one. The results are for `v0.1.4`, counted with `tiktoken` (`o200k_base`). To reproduce them, run `python3 benchmarks/run_battle.py --check`.
 
 | Scenario | Before | After | Result |
 |---|---:|---:|---|
-| CI failure log, 4,500 lines | 95,673 tokens | 1,123 tokens | 98.83% smaller, 8 of 8 planted failures kept |
+| CI failure log, 4,500 lines | 95,673 tokens | 1,130 tokens | 98.82% smaller, 8 of 8 planted failures kept |
 | 120-file project, slice around one file | 81,386 tokens | 3,650 tokens | 95.52% smaller, 6 of 6 coupled files named |
 | 20 handoffs of a 40-key state | 21,249 tokens | 4,189 tokens | 80.29% smaller, 20 of 20 verified and rebuilt exactly |
-| 5 cache-busting prompts | 0% cacheable prefix | 98.33% to 98.86% of each file | 5 of 5 prompts fixed |
+| 5 cache-busting prompts | 0% cacheable prefix | 98.33% to 98.90% of each file | 5 of 5 prompts fixed |
 | 6-bot team replay | 621,270 input tokens re-read | 144,558 input tokens re-read | 76.73% smaller, 71.77% less at list prices |
 
 <p align="center">
-  <img src="docs/assets/battle-test-results.png" alt="Chart of the five independent synthetic battle-test scenarios on v0.1.3, counted with tiktoken/o200k_base. CI failure log: 95,673 to 1,123 tokens, 98.83% smaller. 120-file project slice: 81,386 to 3,650 tokens, 95.52% smaller. 20 handoffs: 21,249 to 4,189 tokens, 80.29% smaller. Five cache-busting prompts: cacheable prefix from 0% to 98.33-98.86% of each file, 5 of 5 fixed. Six-bot team replay: 621,270 to 144,558 input tokens re-read, 76.73% smaller." width="100%">
+  <img src="docs/assets/battle-test-results.png" alt="Chart of the five separate synthetic battle-test scenarios on v0.1.4, counted with tiktoken/o200k_base. CI failure log: 95,673 to 1,130 tokens, 98.82% smaller. 120-file project slice: 81,386 to 3,650 tokens, 95.52% smaller. 20 handoffs: 21,249 to 4,189 tokens, 80.29% smaller. Five cache-busting prompts: cacheable prefix from 0% to 98.33-98.90% of each file, 5 of 5 fixed. Six-bot team replay: 621,270 to 144,558 input tokens re-read, 76.73% smaller." width="100%">
 </p>
 
-On `v0.1.2`, `lint-cache` missed live counts written as `Queue depth: 14 items waiting` or `Jobs in queue: 3`, so 2 of the 5 prompts kept a broken cache. It now moves those lines too, and all 5 prompts are fixed. On `v0.1.2`, `surface` with a single session recommended loading all 85 tools on demand, including the 14 that had been called. With fewer than 3 sessions it now keeps every tool that was called, says the estimates are tentative, and recommends the 71 uncalled tools for loading on demand. These are synthetic workloads, and the dollars are a replay at list prices, not billed usage. [Full battle test](benchmarks/BATTLE_TEST.md).
+The first run, on `v0.1.2`, found that `lint-cache` missed some live queue counts and that `surface` recommended deferring tools it had just seen in use. Both are fixed. `lint-cache --write` moves a count only when it stands on its own line, never out of a table or a wrapped sentence. `surface` keeps every tool that was used in every session, tested from 1 to 20 sessions, and still defers the 71 tools that were never called. These are synthetic workloads, and the dollars are a replay at list prices, not billed usage. [Full battle test](benchmarks/BATTLE_TEST.md).
 
 ## How it oversees a whole team
 
@@ -244,7 +244,7 @@ Stowaway works beside your Chief of Staff. It proposes. The Chief of Staff appro
 
 1. Put this repository on your bots' shared computer, for example in `/workspace/stowaway`. The tagged release is the one to use:
    ```bash
-   git clone --branch v0.1.3 --depth 1 https://github.com/NickAIDeveloper/stowaway /workspace/stowaway
+   git clone --branch v0.1.4 --depth 1 https://github.com/NickAIDeveloper/stowaway /workspace/stowaway
    cd /workspace/stowaway && python3 -m unittest discover -s tests
    ```
 2. Create a bot named Stowaway, with the title Token Economist, and give it block 1 of [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md).
@@ -259,8 +259,8 @@ Stowaway works beside your Chief of Staff. It proposes. The Chief of Staff appro
 - You control the text you write, not how a platform assembles its prompt. Cache advice applies to your share of it.
 - Transcripts have to be readable. In Grok Bot, Stowaway can read your own bots. They carry no system prompt or tool definitions, so its bill is lower than the real one. Elsewhere, bots export their own.
 - Reading transcripts costs usage. That is why it checks usage first.
-- Project parsing uses patterns, not a compiler. It can miss a reference built at run time.
-- The digest recognises failures by their wording and by common log formats, mostly in English. It prints bare numbers as a list or a range, and does not audit them. For a rare fault, open the raw log.
+- Project parsing uses patterns, not a compiler. It can miss a reference built at run time. Go is outlined but its imports are not followed, and code in a language it cannot read is named in a warning.
+- The digest recognises failures by their wording and by common log formats, mostly in English. It prints bare numbers as a list or a range, and does not audit them. It says how many other lines it left out. For a rare fault, open the raw log.
 - The digest refuses anything that does not look like the output of a run. A log with no times, levels, or results is refused too.
 - Token counts use a built-in estimator unless `tiktoken` is installed. [How far off it is](benchmarks/CALIBRATION.md).
 
@@ -272,7 +272,7 @@ Stowaway works beside your Chief of Staff. It proposes. The Chief of Staff appro
 | [docs/make_charts.py](docs/make_charts.py) | Redraws the three README charts from the recorded benchmark files |
 | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) | The full synthetic benchmark results |
 | [benchmarks/REAL_WORLD.md](benchmarks/REAL_WORLD.md) | The same tools on public logs and projects |
-| [benchmarks/BATTLE_TEST.md](benchmarks/BATTLE_TEST.md) | An independent battle test on five new synthetic workloads, and the two fixes in 0.1.3 |
+| [benchmarks/BATTLE_TEST.md](benchmarks/BATTLE_TEST.md) | A separate synthetic battle test, the script that reproduces it, and the gaps it found |
 | [PSTACK_COMPANION.md](PSTACK_COMPANION.md) | How Stowaway sits beside pstack |
 | [bot/BOT_BLUEPRINT.md](bot/BOT_BLUEPRINT.md) | Creating the Grok Bot |
 | [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md) | The text for Stowaway, the Chief of Staff, and the other bots |

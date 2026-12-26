@@ -14,7 +14,10 @@ Pages from Grok Bot's ReadTranscript, saved as they came, in any order:
 
     {"label": "agent \"Builder\" (id)", "messages": [{"role": "...", "position": 4, ...}]}
 
-Chat-style {"role", "content"} lines, and Markdown logs with role headings.
+Chat-style {"role", "content"} lines, and Markdown logs with role headings: "## User",
+"## Assistant", "## Tool: shell". A Markdown file with no assistant heading is taken for a document.
+
+Files that name the same session and agent are pages of one session and are joined.
 
 Each assistant message is one model call. Hidden reasoning is skipped, because a transcript does
 not say whether the platform sent it again. A platform's own transcript also leaves out the
@@ -25,8 +28,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -123,15 +126,27 @@ def _flatten(content: object) -> Iterable[tuple[str | None, str, str]]:
                     yield None, "", block["text"]
 
 
-def _events_from(record: dict[str, object]) -> list[Event]:
+_ALIASES: Final = {
+    "human": "user",
+    "developer": "system",
+    "tool_result": "tool",
+    "function": "tool",
+    "ai": "assistant",
+}
+
+
+def _events_from(record: dict[str, object], unread: Counter[str]) -> list[Event]:
+    """The events in one record. A record that cannot be read is counted in unread, by kind."""
     nested = record.get("message")
     message: dict[str, Any] = nested if isinstance(nested, dict) else record
-    kind = str(record.get("kind") or message.get("role") or record.get("type") or "")
-    kind = {"human": "user", "developer": "system", "tool_result": "tool", "function": "tool", "ai": "assistant"}.get(
-        kind, kind
-    )
+    named = str(record.get("kind") or message.get("role") or record.get("type") or "")
+    kind = _ALIASES.get(named, named)
     content = record.get("text", message.get("content"))
-    if kind not in _KINDS or content is None:
+    if kind not in _KINDS:
+        unread[named[:40] or "no kind"] += 1
+        return []
+    if content is None:
+        unread[f"{kind} without text"] += 1
         return []
     usage = message.get("usage") or record.get("usage") or {}
     ts = _timestamp(record.get("ts") or record.get("timestamp"))
@@ -162,24 +177,30 @@ def _events_from(record: dict[str, object]) -> list[Event]:
     return events
 
 
+# The role stands alone or is set off from its label, so "## System requirements" and "## User guide"
+# are headings in a document. A tool or a relay may be followed by one bare name.
+_ROLE_HEADING: Final = re.compile(
+    r"^#{1,4}[ \t]+(?:(system|user|assistant|tool|relay)[ \t]*(?:[:(\[|-][ \t]*(.*))?"
+    r"|(tool|relay)[ \t]+([\w./-]+)[ \t]*)$",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
 def _load_markdown(path: Path) -> list[Event]:
-    parts = re.split(
-        r"^#{1,4}\s+(system|user|assistant|tool|relay)\b[ :]*(.*)$",
-        path.read_text(encoding="utf-8", errors="replace"),
-        flags=re.MULTILINE | re.IGNORECASE,
-    )
+    parts = _ROLE_HEADING.split(path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n"))
     events = []
-    for kind, label, body in zip(parts[1::3], parts[2::3], parts[3::3], strict=True):
-        kind, label = kind.lower(), label.strip()
+    for role, tag, named, name, body in zip(*(parts[start::5] for start in range(1, 6)), strict=True):
+        kind, label = (role or named).lower(), (tag or name or "").strip()
         events.append(
             Event(
-                kind=kind,  # type: ignore[arg-type]
+                kind=kind,
                 text=body.strip(),
                 tool=label if kind == "tool" else "",
                 sender=label if kind == "relay" else "",
             )
         )
-    return events
+    # Without a word from a bot this is a document that happens to use a role's name.
+    return events if any(event.kind == "assistant" for event in events) else []
 
 
 _LABEL: Final = re.compile(r'agent "(?P<name>[^"]+)" \((?P<id>[^)]+)\)')
@@ -203,9 +224,9 @@ def _unpack(record: dict[str, Any]) -> Iterator[dict[str, Any]]:
 def _records(file: Path) -> Iterator[dict[str, Any]]:
     if file.suffix == ".json":
         # A single page, saved with or without indentation.
-        chunks: Iterable[tuple[int, str]] = [(1, file.read_text(encoding="utf-8", errors="replace"))]
+        chunks: Iterable[tuple[int, str]] = [(1, file.read_text(encoding="utf-8-sig", errors="replace"))]
     else:
-        chunks = enumerate(file.read_text(encoding="utf-8", errors="replace").split("\n"), 1)
+        chunks = enumerate(file.read_text(encoding="utf-8-sig", errors="replace").split("\n"), 1)
     for number, chunk in chunks:
         if not chunk.strip():
             continue
@@ -229,8 +250,37 @@ def _in_order(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [record for _, record in sorted({record["position"]: record for record in records}.items())]
 
 
-def load(paths: Iterable[str | Path]) -> list[Session]:
-    """Read .jsonl, .json and .md transcripts from files or folders, oldest session first."""
+def _join(pages: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Put the pages of one session together, in order and without what they share."""
+    if len(pages) == 1:
+        return _in_order(pages[0])
+    records = [record for page in pages for record in page]
+    if all(isinstance(record.get("position"), int) for record in records):
+        return _in_order(records)
+    stamps = [_timestamp(record.get("ts") or record.get("timestamp")) for record in records]
+    if any(stamp is None for stamp in stamps):
+        return records  # nothing to order them by but the file names
+    # Repeats within one page are real. A record that an earlier page already holds is an overlap.
+    joined: list[tuple[float, dict[str, Any]]] = []
+    seen: set[str] = set()
+    at = 0
+    for page in pages:
+        texts = [json.dumps(record, sort_keys=True) for record in page]
+        joined += [
+            (stamp or 0.0, record)
+            for stamp, record, text in zip(stamps[at : at + len(page)], page, texts, strict=True)
+            if text not in seen
+        ]
+        seen.update(texts)
+        at += len(page)
+    return [record for _, record in sorted(joined, key=lambda pair: pair[0])]
+
+
+def load(paths: Iterable[str | Path], note: Callable[[str], None] = lambda text: None) -> list[Session]:
+    """Read .jsonl, .json and .md transcripts from files or folders, oldest session first.
+
+    note is told about anything that was left out.
+    """
     files: list[Path] = []
     for item in map(Path, paths):
         if item.is_dir():
@@ -246,20 +296,39 @@ def load(paths: Iterable[str | Path]) -> list[Session]:
             raise TranscriptError(f"{item}: no such file or folder")
 
     sessions: list[Session] = []
-    for file in files:
+    unread: Counter[str] = Counter()
+    documents = 0
+    # Two bots can both call a session "s1", so a session is known by its name and its agent. A file
+    # that names no session is a session of its own.
+    pages: dict[tuple[str, str, str], list[list[dict[str, Any]]]] = defaultdict(list)
+    for file in dict.fromkeys(files):
         if file.suffix == ".md":
             if events := _load_markdown(file):
                 sessions.append(Session(file.stem, file.stem, tuple(events)))
+            else:
+                documents += 1
             continue
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for record in _records(file):
-            grouped[str(record.get("session") or record.get("sessionId") or file.stem)].append(record)
+            grouped[str(record.get("session") or record.get("sessionId") or "")].append(record)
         for name, records in grouped.items():
-            events = [event for record in _in_order(records) for event in _events_from(record)]
-            if events:
-                agent = next((str(r["agent"]) for r in records if r.get("agent")), name)
-                routine = next((str(r["routine"]) for r in records if r.get("routine")), "")
-                sessions.append(Session(name, agent, tuple(events), routine))
+            agent = next((str(r["agent"]) for r in records if r.get("agent")), "")
+            pages[(name, agent, "") if name else (file.stem, agent, str(file))].append(records)
+    for key in [key for key in pages if not key[1] and not key[2]]:
+        # A page that leaves out the agent belongs with the only agent that has a session of that name.
+        named = [other for other in pages if other[0] == key[0] and other[1] and not other[2]]
+        if len(named) == 1:
+            pages[named[0]] += pages.pop(key)
+    for (name, agent, _), parts in pages.items():
+        records = _join(parts)
+        if events := [event for record in records for event in _events_from(record, unread)]:
+            routine = next((str(r["routine"]) for r in records if r.get("routine")), "")
+            sessions.append(Session(name, agent or name, tuple(events), routine))
+    if unread:
+        kinds = ", ".join(f"{kind} x{times}" for kind, times in unread.most_common(5))
+        note(f"warning: {sum(unread.values())} records were not understood and are not counted: {kinds}")
+    if documents:
+        note(f"skipped {documents} Markdown files without an assistant heading")
     # Order matters, because one session can find its opening cached by the one before it.
     return sorted(sessions, key=lambda s: s.start)
 
