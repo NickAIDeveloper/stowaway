@@ -39,7 +39,7 @@ We also ran the tools on [public data we did not write](benchmarks/REAL_WORLD.md
 ## Try it
 
 ```bash
-git clone https://github.com/OWNER/stowaway && cd stowaway
+git clone https://github.com/NickAIDeveloper/stowaway && cd stowaway
 
 # Optional: pip install . adds a "stowaway" command that does the same as python3 scripts/cli.py
 
