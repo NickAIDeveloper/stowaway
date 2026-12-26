@@ -2,6 +2,22 @@
 
 All notable changes to Stowaway are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-27
+
+Presentation and guidance release. The tools and the published benchmark numbers are unchanged from 0.1.1.
+
+### Added
+
+- A hero banner at the top of the README.
+- Two charts drawn from the recorded results by [docs/make_charts.py](docs/make_charts.py): the synthetic token benchmarks, and the 16 public Loghub logs, including the one log the digest refused.
+- A "What to say to Stowaway" section in the README, with phrases for the bot and for any teammate using the skill, and the checkpoint cadence: pre-flight and post-flight reviews on major jobs, and a weekly sweep of what each bot is working on.
+- Pre-work and post-work checkpoints in the Chief of Staff instructions, and three on-demand phrases in the bot profile: "review this before we start", "review what we just finished", and "check active team waste".
+- A short list of suggested phrases that [bot/getting-started.md](bot/getting-started.md) shows new users once setup is done.
+
+### Changed
+
+- [bot/getting-started.md](bot/getting-started.md) clones the tagged release `v0.1.2`.
+
 ## [0.1.1] - 2026-12-27
 
 Documentation and repository presentation for the public release. The tools, the tests, and the published benchmark numbers are unchanged from 0.1.0.

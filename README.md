@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/hero.jpg" alt="A smiling robot ship's purser in a navy uniform holds up a lantern beside stacked cargo crates, where two glowing amber stowaways are hiding." width="100%">
+</p>
+
 # Stowaway
 
 [![Tests](https://github.com/NickAIDeveloper/stowaway/actions/workflows/test.yml/badge.svg)](https://github.com/NickAIDeveloper/stowaway/actions/workflows/test.yml)
@@ -17,6 +21,7 @@ Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
 ## Contents
 
 - [Quick start](#quick-start)
+- [What to say to Stowaway](#what-to-say-to-stowaway)
 - [Command line tools](#command-line-tools)
 - [Benchmarks (synthetic)](#benchmarks-synthetic)
 - [How it oversees a whole team](#how-it-oversees-a-whole-team)
@@ -31,7 +36,7 @@ Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
 Clone the tagged release. Python 3.10 or newer is enough. Nothing else is required.
 
 ```bash
-git clone --branch v0.1.1 --depth 1 https://github.com/NickAIDeveloper/stowaway
+git clone --branch v0.1.2 --depth 1 https://github.com/NickAIDeveloper/stowaway
 cd stowaway
 python3 scripts/cli.py benchmark
 ```
@@ -55,6 +60,45 @@ python3 scripts/cli.py profile transcripts/ --save this-week.json
 # A failed build, reduced to its evidence
 python3 scripts/cli.py distill-logs build.log
 ```
+
+## What to say to Stowaway
+
+You do not need to learn the commands. Say what you want in plain words, either to the Stowaway bot or to any teammate that has the shared skill. Swap the words in square brackets for your own.
+
+### To the Stowaway bot
+
+**Before major work (pre-flight checkpoint)**
+
+> We're about to start [big job] in [folder]. Review the plan before we spawn workers: what stays in one context, which files each worker needs, and what handoff channels should we use?
+
+**After major work (post-flight review)**
+
+> We just finished [job]. Review what ran, show where tokens were wasted, and give the top 3 fixes for next time.
+
+**Active team oversight**
+
+> Check what each bot is working on this week, run usage triage first, and tell me where wastage is happening and how to fix it.
+
+**Routines and tool hygiene**
+
+> Audit all our routines for polling, duplicates, or empty wakes.
+
+> Check which MCP tools we can lazy-load.
+
+### To any teammate using the skill
+
+> Distill this build log with Stowaway before pasting it.
+
+> Lint this routine prompt with Stowaway so it stops breaking prompt caching.
+
+> Send the QA bot a Stowaway handoff delta instead of our full chat history.
+
+### How often
+
+- **Pre-flight and post-flight:** event-driven, on major jobs only: multi-bot work, large logs or repositories, and new recurring routines. Skip quick single-agent asks.
+- **Active agent sweep:** once a week (for example Monday 9:00 AM, local time). Stowaway checks usage and runs `triage`, reads only the top 1 to 3 bots it names, and runs `fleet` if routines are 10% or more of usage. It runs an early sweep on demand if weekly usage crosses 75%.
+
+Stowaway suggests. Your Chief of Staff approves advice, and you approve any change to a bot, a routine, or a skill.
 
 ## Command line tools
 
@@ -113,6 +157,10 @@ python3 scripts/cli.py route delegate --hub-context 60000 --calls-after 20 --wor
 
 This table is counted with `tiktoken` (`o200k_base`). To reproduce it, run `pip install tiktoken`, then `python3 scripts/cli.py benchmark --check`. Without `tiktoken` that command fails and says why. Add `--estimate-only` to check the built-in estimator's results instead. [Full results](benchmarks/RESULTS.md).
 
+<p align="center">
+  <img src="docs/assets/benchmark-savings.png" alt="Horizontal bar chart of four synthetic workloads, before and after Stowaway, counted with tiktoken/o200k_base. Failed game build log: 114,591 to 1,296 tokens, 98.9% smaller. ECS code around one system: 9,365 to 3,984 tokens, 57.5% smaller. 12 refactor handoffs: 34,360 to 3,798 tokens, 88.9% smaller. Game session of 26 calls, input tokens re-read: 3,530,642 to 235,251, 93.3% smaller." width="100%">
+</p>
+
 Read these numbers with care:
 
 - The workloads are synthetic, generated from fixed seeds, and written by the same people as the tools.
@@ -123,6 +171,10 @@ Read these numbers with care:
 
 We also ran the tools on [public data we did not write](benchmarks/REAL_WORLD.md): 16 system logs, and 133 Godot projects. The digest passed its own audit on 15 logs and refused one.
 
+<p align="center">
+  <img src="docs/assets/loghub-compression.png" alt="Horizontal bar chart of 16 public Loghub logs of 2,000 lines each, showing how much smaller each digest is. 15 logs passed the audit, from BGL at 56.3% smaller to OpenStack at 99.4% smaller. HPC was refused and returned unchanged, 0.0% smaller." width="100%">
+</p>
+
 ## How it oversees a whole team
 
 Stowaway does not sit between your bots. It works in three layers:
@@ -130,6 +182,8 @@ Stowaway does not sit between your bots. It works in three layers:
 1. **See.** Stowaway checks usage by bot, picks at most three to read, and traces each cost to the bot where it began. In Grok Bot it uses the tools the bot already has, so nobody exports anything.
 2. **Decide.** Your Chief of Staff approves advice. You approve any change to a bot, a routine, or a skill.
 3. **Do.** Every other bot carries a charter under 80 tokens and uses the shared skill before it moves something large.
+
+It also works as a checkpoint: it reviews major work before it starts and after it finishes, and sweeps what each bot is working on once a week. See [What to say to Stowaway](#what-to-say-to-stowaway) for the phrases and the cadence.
 
 The next audit checks whether each fix worked. [Team instructions](bot/TEAM_INSTRUCTIONS.md) has the exact text to paste for all three.
 
@@ -171,7 +225,7 @@ Stowaway works beside your Chief of Staff. It proposes. The Chief of Staff appro
 
 1. Put this repository on your bots' shared computer, for example in `/workspace/stowaway`. The tagged release is the one to use:
    ```bash
-   git clone --branch v0.1.1 --depth 1 https://github.com/NickAIDeveloper/stowaway /workspace/stowaway
+   git clone --branch v0.1.2 --depth 1 https://github.com/NickAIDeveloper/stowaway /workspace/stowaway
    cd /workspace/stowaway && python3 -m unittest discover -s tests
    ```
 2. Create a bot named Stowaway, with the title Token Economist, and give it block 1 of [bot/TEAM_INSTRUCTIONS.md](bot/TEAM_INSTRUCTIONS.md).
@@ -196,6 +250,7 @@ Stowaway works beside your Chief of Staff. It proposes. The Chief of Staff appro
 | Document | What it covers |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The design, the maths, the diagrams, and the research comparison |
+| [docs/make_charts.py](docs/make_charts.py) | Redraws the two README charts from the recorded benchmark files |
 | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) | The full synthetic benchmark results |
 | [benchmarks/REAL_WORLD.md](benchmarks/REAL_WORLD.md) | The same tools on public logs and projects |
 | [PSTACK_COMPANION.md](PSTACK_COMPANION.md) | How Stowaway sits beside pstack |

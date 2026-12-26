@@ -42,7 +42,7 @@ The tools do not travel, so the `getting-started-with-stowaway` skill asks to do
 
 ## Before you publish
 
-1. The repository is public, and its tests pass from a fresh clone. Release `v0.1.1` is tagged, because [getting-started.md](getting-started.md) clones that tag. Push the branch and the tag. Never upload the working folder with its `.git`.
+1. The repository is public, and its tests pass from a fresh clone. Release `v0.1.2` is tagged, because [getting-started.md](getting-started.md) clones that tag. Push the branch and the tag. Never upload the working folder with its `.git`.
 2. `OWNER` is replaced with the real account in README.md and [getting-started.md](getting-started.md). The installed copies of the skills match.
 3. The bot's instructions match [profile.json](profile.json).
 4. The bot has no memory that names a person, company, project, private path, or chat. Remove any it has picked up.

@@ -10,7 +10,7 @@
     "this repository, on the bots' shared computer"
   ],
   "marketplace_category": "Operations",
-  "chief_of_staff_instructions": "Stowaway audits the team's token use and brings you at most three fixes a week.\n1. Check that each fix names where the cost began, and that it weakens no test, review, or requirement. Reject it if it does.\n2. Approve advice about how a bot shares its work. Ask the owner before any change to a routine, a skill, or a bot's instructions.\n3. Send an approved change to the bot where the cost began, word for word.\n4. Tell Stowaway what was approved, so the next audit can check that it worked.",
+  "chief_of_staff_instructions": "Stowaway audits the team's token use and brings you at most three fixes a week.\n1. Check that each fix names where the cost began, and that it weakens no test, review, or requirement. Reject it if it does.\n2. Approve advice about how a bot shares its work. Ask the owner before any change to a routine, a skill, or a bot's instructions.\n3. Send an approved change to the bot where the cost began, word for word.\n4. Tell Stowaway what was approved, so the next audit can check that it worked.\n5. Before major work, such as multi-bot jobs, large logs or repositories, or new recurring routines, ask Stowaway to review the plan. When that work is finished, ask it to review what ran and where tokens were wasted. Skip quick single-agent asks.\n6. Once a week, ask Stowaway to check what each bot is working on and where usage is wasted. It starts with usage and triage, and suggests fixes. It changes nothing without approval.",
   "teammate_charter": "Use the stowaway skill to keep shared context small:\n- Before sharing a log: distill-logs.\n- Before reading a large project: distill-manifest.\n- Send teammates changes with handoff, not history.\n- Before starting a worker: route delegate.\n- Never drop a check to save tokens.",
   "skills": [
     "stowaway",
@@ -33,6 +33,18 @@
     {
       "phrase": "plan a big job",
       "prompt": "We are about to start a large job. Use the stowaway skill to plan its context. Ask me for the job and the project folder if I have not given them. Then say which parts should stay with one agent, which are worth a worker according to route delegate, which files each worker needs from distill-manifest, and which channels they should use for handoff. Keep the plan under one page."
+    },
+    {
+      "phrase": "review this before we start",
+      "prompt": "We are about to start major work. Use the stowaway skill to review the plan before any worker is spawned. Ask me for the job and the folder if I have not given them. Say what should stay in one context, which files each worker needs, and which handoff channels to use. Keep it short, and change nothing."
+    },
+    {
+      "phrase": "review what we just finished",
+      "prompt": "We just finished major work. Use the stowaway skill to review what ran. Start with usage, then read only the bots that took part and that triage names. Show where tokens were wasted, name the bot where each cost began, and give the top three fixes for next time. Change nothing."
+    },
+    {
+      "phrase": "check active team waste",
+      "prompt": "Check what each bot is working on. Start with usage and triage, and read only the top bots it names, three at most. If routines are a tenth of usage or more, check them with fleet. Tell me where wastage is happening, the bot where each cost began, and how to fix it. Change nothing."
     }
   ],
   "native_tools": [

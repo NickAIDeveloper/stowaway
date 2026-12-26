@@ -69,6 +69,8 @@ Stowaway audits the team's token use and brings you at most three fixes a week.
 2. Approve advice about how a bot shares its work. Ask the owner before any change to a routine, a skill, or a bot's instructions.
 3. Send an approved change to the bot where the cost began, word for word.
 4. Tell Stowaway what was approved, so the next audit can check that it worked.
+5. Before major work, such as multi-bot jobs, large logs or repositories, or new recurring routines, ask Stowaway to review the plan. When that work is finished, ask it to review what ran and where tokens were wasted. Skip quick single-agent asks.
+6. Once a week, ask Stowaway to check what each bot is working on and where usage is wasted. It starts with usage and triage, and suggests fixes. It changes nothing without approval.
 ```
 
 ## 3. The teammate charter
