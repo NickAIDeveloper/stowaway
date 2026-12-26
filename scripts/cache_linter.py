@@ -95,6 +95,22 @@ RULES: Final = (
         "a running count moves between calls",
     ),
     Rule(
+        "counter",
+        re.compile(
+            # Live queue and backlog counts: "Queue depth: 14 items waiting", "Jobs in queue: 3".
+            # Every repeat is bounded and none is nested, so a hostile line stays linear.
+            r"(?<!max )(?<!maximum )(?<!limit )"
+            r"(?:\b(?:queue|backlog)(?:[ \t]+(?:depth|size|length|count))?"
+            r"|\b(?:jobs?|items?|tasks?|messages?|requests?|entries|builds?)[ \t]+(?:in|on)[ \t]+(?:the[ \t]+)?(?:queue|backlog)"
+            r"|\b(?:jobs?|items?|tasks?)[ \t]+(?:waiting|queued|pending)"
+            r"|\b(?:job|item|task|backlog|queue)[ \t]+counts?)"
+            r"[ \t]*[:=#][ \t]*\$?\d[\d,.]*",
+            re.I,
+        ),
+        0.9,
+        "a live queue or backlog count moves between calls",
+    ),
+    Rule(
         "temporary path",
         re.compile(r"/tmp/[\w./-]{0,200}\d[\w./-]*|/var/folders/[\w./-]+"),
         0.8,

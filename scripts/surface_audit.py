@@ -37,6 +37,11 @@ from transcripts import Session
 # Deferring needs one search tool in the prompt. The saving has to cover it.
 SEARCH_TOOL_TOKENS: Final = 150
 
+# Below this many observed sessions, Laplace's rule keeps even a tool used in every session
+# near one half (2/3 after one session, 3/4 after two), which can sit under the deferral
+# threshold. A tool that was actually called is then kept pinned, and the estimates are tentative.
+SMALL_SAMPLE: Final = 3
+
 
 class CatalogError(ValueError):
     """A tool or skill catalogue could not be read."""
@@ -177,6 +182,8 @@ class Verdict:
     use: float
     threshold: float
     saving: float  # uncached-token units per session; positive only when deferring wins
+    used_in: int = 0  # observed sessions that called this tool
+    held: bool = False  # called in a small sample, so kept pinned whatever the estimate says
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +203,15 @@ class SurfaceReport:
     def deferred(self) -> list[Verdict]:
         """Empty when the total would not pay for the search tool that deferring needs."""
         return [v for v in self.verdicts if v.saving > 0] if self.saved_per_session > 0 else []
+
+    @property
+    def small_sample(self) -> bool:
+        return 0 < self.usage.sessions < SMALL_SAMPLE
+
+    @property
+    def held(self) -> list[Verdict]:
+        """Tools kept pinned only because a small sample saw them called."""
+        return [v for v in self.verdicts if v.held]
 
 
 _WORD: Final = re.compile(r"[a-z]{3,}")
@@ -240,7 +256,11 @@ def audit_surface(
             rides=usage.rides_after_first_use(item.name),
             prices=prices,
         )
-        verdicts.append(Verdict(item, tokens, use, choice.threshold, choice.pin - choice.defer))
+        seen = usage.used_in.get(item.name, 0)
+        saving = choice.pin - choice.defer
+        held = 0 < usage.sessions < SMALL_SAMPLE and seen > 0 and saving > 0
+        verdicts.append(Verdict(item, tokens, use, choice.threshold, 0.0 if held else saving, seen, held))
+    # Held tools have a saving of zero, so they are not counted as money saved by deferring.
     saved = sum(v.saving for v in verdicts if v.saving > 0) - SEARCH_TOOL_TOKENS * carried
     unit = prices.miss / 1e6
     return SurfaceReport(
@@ -265,6 +285,13 @@ def surface_report(result: SurfaceReport, *, top: int = 10) -> str:
         by_source[verdict.item.source].append(verdict.tokens)
     for source, sizes in sorted(by_source.items(), key=lambda kv: -sum(kv[1]))[:top]:
         rows.append(f"  {source}: {sum(sizes):,} tokens, {len(sizes)} items")
+    if result.small_sample:
+        sessions = f"{usage.sessions} session" + ("s" if usage.sessions != 1 else "")
+        called = sum(1 for v in result.verdicts if v.item.kind == "tool" and v.used_in > 0)
+        rows.append(
+            f"Only {sessions} observed, so the use estimates are tentative. "
+            f"{called} tools were called in the observed sessions and stay pinned."
+        )
     if deferred := result.deferred:
         rows.append(
             f"Load {len(deferred)} on demand and keep the rest pinned: saves ${result.saved_per_session:.4f} a session, "
@@ -274,6 +301,7 @@ def surface_report(result: SurfaceReport, *, top: int = 10) -> str:
             rows.append(
                 f"  defer {v.item.source}/{v.item.name}: {v.tokens:,} tokens, "
                 f"about {v.use:.0%} likely to be used, worth deferring below {v.threshold:.0%}"
+                + (f", called in {v.used_in} of {usage.sessions} sessions" if usage.sessions else "")
             )
         if len(deferred) > top:
             rows.append(f"  and {len(deferred) - top} more")

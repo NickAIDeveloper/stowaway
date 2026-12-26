@@ -1,10 +1,11 @@
-"""Draw the two README charts from the recorded benchmark files. Nothing here is typed by hand.
+"""Draw the three README charts from the recorded benchmark files. Nothing here is typed by hand.
 
     python3 docs/make_charts.py
 
 Reads benchmarks/results.json (the tiktoken/o200k_base entry) and the log table in
-benchmarks/REAL_WORLD.md, and writes docs/assets/benchmark-savings.png and
-docs/assets/loghub-compression.png. Needs matplotlib, which the tools themselves do not.
+benchmarks/REAL_WORLD.md, and the table in benchmarks/BATTLE_TEST.md, and writes
+docs/assets/benchmark-savings.png, docs/assets/loghub-compression.png and
+docs/assets/battle-test-results.png. Needs matplotlib, which the tools themselves do not.
 """
 
 from __future__ import annotations
@@ -154,11 +155,78 @@ def draw_loghub() -> None:
     plt.close(fig)
 
 
+def battle() -> list[tuple[str, str, str, str, str]]:
+    text = (ROOT / "benchmarks" / "BATTLE_TEST.md").read_text(encoding="utf-8")
+    table = text.split("<!-- battle-test -->")[1].split("<!-- /battle-test -->")[0]
+    rows = []
+    for line in table.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 5 and cells[0][0].isdigit():
+            rows.append((cells[0], cells[1], cells[2], cells[3], cells[4]))
+    return rows
+
+
+LABELS = {
+    "1": "1. CI failure log\n(4,500 lines)",
+    "2": "2. 120-file project\n(slice around one file)",
+    "3": "3. 20 handoffs\n(40-key state, 4 bots)",
+    "4": "4. 5 cache-busting prompts\n(cacheable prefix)",
+    "5": "5. 6-bot team replay\n(input tokens re-read)",
+}
+
+
+def draw_battle() -> None:
+    rows = battle()
+    fig, ax = plt.subplots(figsize=(11, 6.6), dpi=180)
+    card(fig)
+    ax.set_facecolor(CARD)
+    for i, (_name, before, after, smaller, _checked) in enumerate(rows):
+        y = len(rows) - 1 - i
+        cache = not smaller  # the prompt row measures the cacheable prefix, which should grow
+        if cache:
+            shares = [float(v) for v in re.findall(r"([\d.]+)%", after)]
+            value = min(shares)
+            detail = f"cacheable prefix: 0% before, {min(shares):g}% to {max(shares):g}% of each file after"
+            badge = "5 of 5 fixed"
+        else:
+            b, a = (int(re.sub(r"[^\d]", "", v)) for v in (before, after))
+            value = float(smaller.rstrip("%"))
+            unit = "input tokens re-read" if "re-read" in before else "tokens"
+            detail = f"{b:,} to {a:,} {unit}"
+            badge = f"{smaller} smaller"
+        ax.barh(y, value, 0.62, color=NAVY_BAR, zorder=3)
+        ax.text(value - 1.5, y, detail, va="center", ha="right", color="white", fontsize=10, fontweight="bold", zorder=4)
+        ax.text(value + 1.5, y, badge, va="center", ha="left", color=INK, fontsize=11.5, fontweight="bold",
+                bbox=dict(boxstyle="round,pad=0.35", facecolor="#F3E6CC", edgecolor=AMBER, linewidth=1))
+    ax.set_yticks([len(rows) - 1 - i for i in range(len(rows))])
+    ax.set_yticklabels([LABELS[row[0][0]] for row in rows], fontsize=10.5, color=INK)
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    ax.set_xlim(0, 128)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_xticklabels(["0%", "20%", "40%", "60%", "80%", "100%"])
+    ax.set_xlabel("Smaller by (prompt row: share of each file that is cacheable after the rewrite)", color=MUTED, fontsize=10)
+    ax.tick_params(axis="x", colors=MUTED, labelsize=9)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="x", color="#E4DDCF", zorder=0)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color("#D9D2C3")
+    fig.suptitle("Independent battle test: five new synthetic workloads", x=0.04, y=0.955, ha="left",
+                 fontsize=16, fontweight="bold", color=NAVY)
+    fig.text(0.04, 0.895, "Independent synthetic battle test (v0.1.3, tiktoken/o200k_base)", ha="left", fontsize=10.5, color=MUTED)
+    fig.subplots_adjust(left=0.22, right=0.96, top=0.86, bottom=0.10)
+    fig.savefig(ASSETS / "battle-test-results.png", dpi=180, facecolor=CARD)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     ASSETS.mkdir(parents=True, exist_ok=True)
     draw_synthetic()
     draw_loghub()
+    draw_battle()
     for row in synthetic():
         print(row)
     for row in loghub():
+        print(row)
+    for row in battle():
         print(row)

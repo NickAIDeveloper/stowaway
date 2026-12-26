@@ -13,6 +13,7 @@ import time  # noqa: E402
 import unittest  # noqa: E402
 
 import fixtures  # noqa: E402
+import cache_linter  # noqa: E402
 from cache_linter import LIVE_HEADING, common_prefix, compare, lint, repartition  # noqa: E402
 from tokens import TokenCounter  # noqa: E402
 
@@ -46,6 +47,57 @@ class RuleTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(lint(f"{line}\n{BODY}\n", COUNT).findings, [])
+
+    def test_live_queue_and_backlog_counts_are_found(self) -> None:
+        for line in (
+            "Queue depth: 14 items waiting",
+            "Jobs in queue: 3",
+            "Backlog: 12",
+            "Queue size = 2",
+            "Items waiting: 5",
+            "Tasks on the backlog: 8",
+            "Job count: 4",
+            "- Queue: 5",
+        ):
+            with self.subTest(line=line):
+                self.assertIn("counter", [f.rule for f in lint(f"{line}\n{BODY}\n", COUNT).findings])
+
+    def test_queue_counts_move_off_the_top(self) -> None:
+        for queue in ("Queue depth: 14 items waiting", "Jobs in queue: 3"):
+            text = f"Current time: 2026-12-27 07:30:00\nRun id: {{{{run_id}}}}\n{queue}\n\n{BODY}\n"
+            moved = repartition(text).splitlines()
+            live = moved.index(LIVE_HEADING)
+            self.assertNotIn(queue, moved[:live])
+            self.assertTrue(any(queue in line for line in moved[live:]))
+            self.assertEqual(next(line for line in moved if line), "- Rule one: check the thing before you ship it.")
+
+    def test_queue_words_in_prose_are_not_counts(self) -> None:
+        for line in (
+            "Use 3 steps",
+            "Queue the jobs before Friday.",
+            "Check the queue for items that need a decision.",
+            "Read the queue documentation: 3 sections describe retries.",
+            "The backlog is described in section: 2 of the guide.",
+            "Queue handling: 1 worker per shard.",
+            "Max queue depth: 100",
+            "Queue depth limit: 50",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(lint(f"{line}\n{BODY}\n", COUNT).findings, [])
+
+    def test_a_hostile_queue_line_takes_no_time(self) -> None:
+        rule = next(rule for rule in cache_linter.RULES if rule.why.startswith("a live queue"))
+        for size in (32_000, 64_000):
+            for line in (
+                "queue " * (size // 6),
+                "jobs in queue " * (size // 14),
+                "items waiting" + ": " * ((size - 13) // 2),
+                "backlog" + " " * size + ":1",
+                "queue depth" + "\t" * size,
+            ):
+                started = time.perf_counter()
+                rule.pattern.search(line)
+                self.assertLess(time.perf_counter() - started, 0.05, line[:14])
 
     def test_template_slots_are_still_found(self) -> None:
         for slot in ("{{now}}", "{{ user.session_id }}", "{{   run-date   }}", "$(date +%s)"):

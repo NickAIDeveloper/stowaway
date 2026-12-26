@@ -2,6 +2,25 @@
 
 All notable changes to Stowaway are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-27
+
+Two fixes found by an independent battle test on five new synthetic workloads.
+
+### Fixed
+
+- `lint-cache` now finds live queue and backlog counts such as `Queue depth: 14 items waiting` and `Jobs in queue: 3`, and `--write` moves them to the end. Before, those lines stayed at the top and broke the prompt cache. The new rule is linear in the length of a line, and ordinary prose such as `Use 3 steps` is left alone.
+- `surface` no longer recommends loading on demand a tool that was called, when fewer than 3 sessions were observed. With one session it used to recommend deferring every tool, including the ones that were called. It now keeps those tools pinned and says the estimates are tentative. With 3 or more sessions the price decides as before.
+
+### Added
+
+- [benchmarks/BATTLE_TEST.md](benchmarks/BATTLE_TEST.md), the independent battle test and its results on 0.1.3.
+- A third chart, [docs/assets/battle-test-results.png](docs/assets/battle-test-results.png), drawn by [docs/make_charts.py](docs/make_charts.py), and an "Independent battle test" subsection in the README.
+- Regression tests for both fixes.
+
+### Changed
+
+- [bot/getting-started.md](bot/getting-started.md) clones the tagged release `v0.1.3`.
+
 ## [0.1.2] - 2026-12-27
 
 Presentation and guidance release. The tools and the published benchmark numbers are unchanged from 0.1.1.

@@ -127,6 +127,56 @@ class AuditTests(unittest.TestCase):
     def test_no_transcripts_is_said_out_loud(self) -> None:
         self.assertIn("no transcripts given", surface_report(audit_surface(self.items, COUNT)))
 
+    def catalogue(self, called: int, uncalled: int) -> list:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "t.json"
+            names = [f"called_{i}" for i in range(called)] + [f"idle_{i}" for i in range(uncalled)]
+            path.write_text(json.dumps([tool(name) for name in names]), encoding="utf-8")
+            return load_catalog([path])
+
+    def sessions_calling(self, names: list[str], count: int) -> list[Session]:
+        events = [Event("tool", "ok", tool=name) for name in names]
+        events += [Event("assistant", "thinking about it")] * 22
+        return [Session(str(n), "a", tuple(events)) for n in range(count)]
+
+    def test_one_session_keeps_the_tools_it_called(self) -> None:
+        called = [f"called_{i}" for i in range(14)]
+        result = audit_surface(self.catalogue(14, 71), COUNT, self.sessions_calling(called, 1))
+        deferred = {v.item.name for v in result.deferred}
+        self.assertEqual(deferred & set(called), set())
+        self.assertEqual(len(deferred), 71)
+        self.assertTrue(all(name.startswith("idle_") for name in deferred))
+        text = surface_report(result, top=100)
+        self.assertIn("Load 71 on demand", text)
+        self.assertIn("Only 1 session observed, so the use estimates are tentative.", text)
+        self.assertIn("14 tools were called in the observed sessions and stay pinned.", text)
+        # The estimate itself is left as Laplace's rule gives it, and said to be tentative.
+        idle = next(v for v in result.verdicts if v.item.name == "idle_0")
+        self.assertAlmostEqual(idle.use, 1 / 3)
+        busy = next(v for v in result.verdicts if v.item.name == "called_0")
+        self.assertAlmostEqual(busy.use, 2 / 3)
+        self.assertEqual(busy.used_in, 1)
+
+    def test_two_sessions_keep_a_tool_called_in_one_of_them(self) -> None:
+        items = self.catalogue(1, 3)
+        sessions = self.sessions_calling(["called_0"], 1) + self.sessions_calling([], 1)
+        result = audit_surface(items, COUNT, sessions)
+        self.assertEqual(sorted(v.item.name for v in result.deferred), ["idle_0", "idle_1", "idle_2"])
+        self.assertIn("Only 2 sessions observed", surface_report(result))
+
+    def test_enough_sessions_let_the_price_decide_again(self) -> None:
+        items = self.catalogue(1, 2)
+        # Called in 1 of 10 sessions: a rare tool, and the sample is large enough to say so.
+        sessions = self.sessions_calling(["called_0"], 1) + self.sessions_calling([], 9)
+        result = audit_surface(items, COUNT, sessions)
+        self.assertFalse(result.small_sample)
+        self.assertEqual(result.held, [])
+        self.assertIn("called_0", {v.item.name for v in result.deferred})
+        self.assertIn("called in 1 of 10 sessions", surface_report(result))
+        # Called in every one of 10 sessions: stays pinned by price, as before.
+        always = audit_surface(items, COUNT, self.sessions_calling(["called_0"], 10))
+        self.assertNotIn("called_0", {v.item.name for v in always.deferred})
+
     def test_near_duplicates_are_paired(self) -> None:
         world = fixtures.tool_world().catalog[:1]
         twin = {**world[0], "name": "copy_of_it", "server": "other"}
