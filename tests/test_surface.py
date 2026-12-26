@@ -87,6 +87,19 @@ class CatalogTests(unittest.TestCase):
                 load_catalog([path])
 
 
+class FolderTests(unittest.TestCase):
+    def test_links_out_of_the_folder_are_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            inside, outside = Path(temporary, "in"), Path(temporary, "out")
+            for folder, name in ((inside / "mine", "mine"), (outside, "secret")):
+                folder.mkdir(parents=True)
+                (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: x\n---\n", encoding="utf-8")
+            (inside / "file").mkdir()
+            (inside / "file" / "SKILL.md").symlink_to(outside / "SKILL.md")
+            (inside / "folder").symlink_to(outside, target_is_directory=True)
+            self.assertEqual([item.name for item in load_catalog([inside])], ["mine"])
+
+
 class AuditTests(unittest.TestCase):
     def setUp(self) -> None:
         self.items = []

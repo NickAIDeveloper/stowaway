@@ -101,33 +101,33 @@
       "bots": 7,
       "calls": 154,
       "input_tokens_before": 2423750,
-      "input_tokens_after": 530747,
+      "input_tokens_after": 530837,
       "dollars_before": 1.6254,
       "dollars_after": 0.3569,
-      "reduction": 0.7805,
+      "reduction": 0.7804,
       "trimmed_dollars_before": 0.7061,
       "trimmed_dollars_after": 0.3469,
       "trimmed_reduction": 0.5086,
       "fixes": {
-        "raw-logs": 0.9118,
+        "raw-logs": 0.9119,
         "duplicates": 0.2186,
         "empty-wakes": 0.0686,
         "prefix-busts": 0.0552,
-        "relay-bloat": 0.0074,
+        "relay-bloat": 0.0073,
         "filler": 0.0068
       },
       "builder_share_by_reader": 0.1798,
       "builder_share_by_sender": 0.6465,
       "sensitivity": {
-        "cache never expires, pointers opened 0%": 0.7915,
+        "cache never expires, pointers opened 0%": 0.7914,
         "cache never expires, pointers opened 50%": 0.784,
         "cache never expires, pointers opened 100%": 0.7795,
-        "5 minute cache, pointers opened 0%": 0.7879,
-        "5 minute cache, pointers opened 50%": 0.7805,
+        "5 minute cache, pointers opened 0%": 0.7878,
+        "5 minute cache, pointers opened 50%": 0.7804,
         "5 minute cache, pointers opened 100%": 0.7759,
-        "cache never survives, pointers opened 0%": 0.7804,
+        "cache never survives, pointers opened 0%": 0.7803,
         "cache never survives, pointers opened 50%": 0.7779,
-        "cache never survives, pointers opened 100%": 0.767
+        "cache never survives, pointers opened 100%": 0.7671
       }
     },
     "surface": {
@@ -248,7 +248,7 @@
       "bots": 7,
       "calls": 154,
       "input_tokens_before": 2315392,
-      "input_tokens_after": 507733,
+      "input_tokens_after": 507718,
       "dollars_before": 1.5575,
       "dollars_after": 0.3417,
       "reduction": 0.7806,
@@ -261,7 +261,7 @@
         "empty-wakes": 0.0681,
         "prefix-busts": 0.055,
         "filler": 0.0089,
-        "relay-bloat": 0.0074
+        "relay-bloat": 0.0073
       },
       "builder_share_by_reader": 0.1791,
       "builder_share_by_sender": 0.6437,

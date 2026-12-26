@@ -8,8 +8,9 @@ JSON state instead, addressed by content hash:
     ops    the paths that changed, each with the hash of the value it replaces
     next   root hash the receiver must arrive at
 
-The hashes make a delta safe. A receiver on another base cannot apply it silently, and one
-that applies it can prove the result is what the sender meant. Merkle (1987) hash trees give
+The hashes make a delta safe. A receiver on another base is stopped, and one that applies it
+proves the result is what the sender meant. Only a result whose hash equals next is ever called
+verified. A receiver may ask to merge onto a different base, and is told the result is not verified. Merkle (1987) hash trees give
 cheap diffs too: equal hashes mean equal subtrees, so the walk visits only what changed.
 
 Long strings are "stowed": the body goes to a content-addressed store on the computer the
@@ -17,8 +18,8 @@ team shares, and the state keeps a pointer with its hash. Kim et al. (2026) foun
 deterministic pointers beat irrecoverable compression on long tasks. The same reasoning
 applies between teammates.
 
-No abbreviations or invented notation. Lee (2026) measured compressed notation raising total
-cost when a reader failed to parse it. Envelopes are plain JSON that a model can read.
+No abbreviations or invented notation. Lee (2026) cites earlier work in which compressed notation
+raised total tokens by 8% to 11% over JSON, when parsing failures forced extra calls. Envelopes are plain JSON that a model can read.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +54,7 @@ class HandoffError(ValueError):
 
 
 class BaseMismatch(HandoffError):
-    """The receiver does not hold the state this delta was cut from. Ask for a keyframe."""
+    """The receiver does not hold the state this delta was cut from, so it would not end up in step."""
 
 
 class Conflict(HandoffError):
@@ -212,7 +214,10 @@ def apply_ops(state: Json, ops: list[Op]) -> Json:
 
 
 class CargoHold:
-    """A content-addressed store in a directory every teammate can read."""
+    """A content-addressed store in a directory the team shares.
+
+    Files are readable only by the user account that wrote them, because logs can hold secrets.
+    """
 
     def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory)
@@ -243,12 +248,21 @@ class CargoHold:
 
 
 def write_atomic(path: Path, data: bytes) -> None:
-    """Write through a temporary file, so a teammate never reads half a file."""
+    """Write through a temporary file, so a teammate never reads half a file.
+
+    A file that exists keeps its permissions. A new one is private to its owner. A symlink is
+    refused, because replacing it would leave the real file unchanged and break the link.
+    """
+    if path.is_symlink():
+        raise OSError(f"{path} is a symlink; nothing was written. Name the real file")
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
     handle, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
+        if mode is not None:
+            os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
@@ -317,11 +331,13 @@ def seal(base: Json | None, new: Json, count: TokenCounter, *, ask: str = "") ->
     return envelope
 
 
-def open_envelope(envelope: Json, held: Json | None) -> tuple[Json, bool]:
-    """Return the new state and whether it is exactly the state the sender had.
+def open_envelope(envelope: Json, held: Json | None, *, merge: bool = False) -> tuple[Json, bool]:
+    """Return the new state and whether its hash is the one the sender named.
 
-    The flag is False only when a delta landed cleanly on a base a teammate had already moved
-    on other paths. The result is then a correct merge that the sender has not seen.
+    A delta cut from a state the receiver does not hold raises BaseMismatch, because an update was
+    skipped, or arrived out of order, or someone else moved the state. With merge set, its
+    changes are applied where they do not clash, and the flag is False: the result is a merge the
+    sender has not seen, and it may lack changes from the update that was skipped.
     """
     if not isinstance(envelope, dict) or envelope.get("v") != VERSION:
         raise Corrupt("not a stowaway/1 envelope")
@@ -339,16 +355,28 @@ def open_envelope(envelope: Json, held: Json | None) -> tuple[Json, bool]:
     operations: list[Op] = [op for op in ops if isinstance(op, list)]
     if len(operations) != len(ops):
         raise Corrupt("every operation must be a list")
-    on_base = root(held) == envelope.get("base")
-    try:
-        state = apply_ops(held, operations)
-    except Conflict as error:
-        if on_base:
+    if root(held) == envelope.get("base"):
+        try:
+            state = apply_ops(held, operations)
+        except Conflict as error:
             raise Corrupt(f"delta contradicts its own base: {error}") from error
-        raise
-    if on_base and root(state) != envelope.get("next"):
-        raise Corrupt("delta applied but missed its target hash")
-    return state, on_base
+        if root(state) != envelope.get("next"):
+            raise Corrupt("delta applied but missed its target hash")
+        return state, True
+    if not merge:
+        raise BaseMismatch(
+            f"you hold {root(held)}, and this delta was cut from {str(envelope.get('base'))[:ROOT_HEX]!r}. "
+            f"Not applied: {changed_paths(operations)}"
+        )
+    state = apply_ops(held, operations)
+    return state, root(state) == envelope.get("next")
+
+
+def changed_paths(ops: list[Op], most: int = 5) -> str:
+    """How many changes, and where. Paths come from a message, so they are quoted and cut short."""
+    paths = [ascii(str(op[1])[:80] or "/") for op in ops if len(op) > 1]
+    more = f" and {len(paths) - most} more" if len(paths) > most else ""
+    return f"{len(ops)} change{'' if len(ops) == 1 else 's'} at {', '.join(paths[:most])}{more}"
 
 
 @dataclass(frozen=True, slots=True)

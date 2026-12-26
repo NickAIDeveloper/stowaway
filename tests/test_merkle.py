@@ -10,6 +10,7 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
 import json  # noqa: E402
 import random  # noqa: E402
+import stat  # noqa: E402
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
 
@@ -119,7 +120,9 @@ class DeltaTests(unittest.TestCase):
         base = {"a": 1, "b": 1, "pad": "z" * 400}
         envelope = merkle.seal(base, {**base, "a": 2}, COUNT)
         self.assertEqual(envelope["kind"], "delta")
-        state, exact = merkle.open_envelope(envelope, {**base, "b": 2})
+        with self.assertRaises(BaseMismatch):
+            merkle.open_envelope(envelope, {**base, "b": 2})
+        state, exact = merkle.open_envelope(envelope, {**base, "b": 2}, merge=True)
         self.assertFalse(exact)
         self.assertEqual((state["a"], state["b"]), (2, 2))  # type: ignore[index, call-overload]
 
@@ -134,6 +137,12 @@ class EnvelopeTests(unittest.TestCase):
     def test_a_delta_without_its_base_is_refused(self) -> None:
         with self.assertRaises(BaseMismatch):
             merkle.open_envelope(merkle.seal(self.base, self.new, COUNT), None)
+
+    def test_a_merge_that_reaches_the_senders_state_is_exact(self) -> None:
+        # The receiver is behind on "a", and this delta happens to set it.
+        envelope = merkle.seal(self.base, self.new, COUNT)
+        envelope["base"] = "0" * 16
+        self.assertEqual(merkle.open_envelope(envelope, self.base, merge=True), (self.new, True))
 
     def test_delivery_is_idempotent(self) -> None:
         envelope = merkle.seal(self.base, self.new, COUNT)
@@ -172,6 +181,22 @@ class EnvelopeTests(unittest.TestCase):
         for junk in (None, [], {}, {"v": "stowaway/2"}, {"v": merkle.VERSION, "kind": "delta"}):
             with self.assertRaises(HandoffError):
                 merkle.open_envelope(junk, held)  # type: ignore[arg-type]
+
+
+class WriteTests(unittest.TestCase):
+    def test_permissions_are_kept_and_symlinks_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            real, link = Path(folder, "real"), Path(folder, "link")
+            for mode in (0o644, 0o600, 0o755):
+                real.write_bytes(b"old")
+                real.chmod(mode)
+                merkle.write_atomic(real, b"new")
+                self.assertEqual((real.read_bytes(), stat.S_IMODE(real.stat().st_mode)), (b"new", mode))
+            link.symlink_to(real)
+            with self.assertRaises(OSError):
+                merkle.write_atomic(link, b"other")
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["link", "real"])
 
 
 class CargoTests(unittest.TestCase):

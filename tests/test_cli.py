@@ -9,6 +9,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
 import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import stat  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
@@ -24,7 +28,9 @@ class CliCase(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
 
-    def run_cli(self, *args: object, stdin: str = "", code: int = 0) -> subprocess.CompletedProcess[str]:
+    def run_cli(
+        self, *args: object, stdin: str = "", code: int = 0, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         done = subprocess.run(
             [sys.executable, str(CLI), *map(str, args)],
             input=stdin,
@@ -32,6 +38,7 @@ class CliCase(unittest.TestCase):
             text=True,
             encoding="utf-8",
             cwd=self.folder,
+            env={**os.environ, **(env or {})},
         )
         self.assertEqual(done.returncode, code, done.stderr)
         self.assertNotIn("Traceback", done.stderr)
@@ -98,6 +105,52 @@ class CommandTests(CliCase):
         same = self.file("q.md", path.read_text(encoding="utf-8"))
         self.assertIn("byte-identical", self.run_cli("lint-cache", path, "--against", same).stdout)
 
+    def test_lint_write_keeps_mode_and_line_endings(self) -> None:
+        lines = ["Current time: 09:41:07", *["Always run the caf\u00e9 tests first."] * 20, ""]
+        for ending in ("\r\n", "\n", "\r"):
+            for mark in ("", "\ufeff"):
+                with self.subTest(ending=ending, mark=mark):
+                    path = self.folder / "p.md"
+                    path.write_bytes((mark + ending.join(lines)).encode())
+                    path.chmod(0o644)
+                    self.run_cli("lint-cache", path, "--write")
+                    text = path.read_bytes().decode()
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+                    self.assertTrue(text.startswith(mark + "Always run the caf\u00e9"))
+                    self.assertIn("09:41:07", text)
+                    self.assertEqual(set(re.findall(r"\r\n|\r|\n", text)), {ending})
+
+    def test_lint_write_refuses_what_it_would_damage(self) -> None:
+        body = b"Current time: 09:41:07\n" + b"Always run the tests first.\n" * 20
+        for name, raw in {
+            "latin": body + b"caf\xe9\n",
+            "binary": b"\x00\xff\xfe" + body,
+            "mixed": body + b"x\r\n",
+        }.items():
+            with self.subTest(name=name):
+                path = self.folder / name
+                path.write_bytes(raw)
+                self.assertIn("nothing was written", self.run_cli("lint-cache", path, "--write", code=2).stderr)
+                self.assertEqual(path.read_bytes(), raw)
+        real, link = self.folder / "real.md", self.folder / "link.md"
+        real.write_bytes(body)
+        link.symlink_to(real)
+        self.assertIn("symlink", self.run_cli("lint-cache", link, "--write", code=2).stderr)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(real.read_bytes(), body)
+        self.run_cli("lint-cache", link)  # reading through a link is fine
+
+    def test_the_installed_layout_runs(self) -> None:
+        # What pip does with pyproject.toml: the scripts folder becomes the package "stowaway".
+        shutil.copytree(ROOT / "scripts", self.folder / "stowaway", ignore=shutil.ignore_patterns("__pycache__"))
+        code = "import sys; from stowaway.entry import main; sys.exit(main())"
+        for arguments, expected in ((["--help"], 0), (["benchmark", "--check"], 2)):
+            done = subprocess.run(
+                [sys.executable, "-c", code, *arguments], cwd=self.folder, capture_output=True, text=True
+            )
+            self.assertEqual(done.returncode, expected, done.stderr)
+        self.assertIn("clone", done.stderr)
+
     def test_logs_from_a_pipe_can_be_reopened(self) -> None:
         log = fixtures.game_log().text
         done = self.run_cli("distill-logs", "--hold", "hold", stdin=log)
@@ -135,6 +188,8 @@ class CommandTests(CliCase):
             "do not start", self.run_cli("route", "budget", "--budget", 4000, "fix:10:5000", "polish:0.001:5000").stdout
         )
         self.run_cli("route", "budget", "--budget", 10, "oops", code=2)
+        for bad in ("nan", "inf"):
+            self.assertIn("finite", self.run_cli("route", "budget", "--budget", bad, "a:1:1", code=2).stderr)
 
 
 class HandoffTests(CliCase):
@@ -152,11 +207,40 @@ class HandoffTests(CliCase):
     def test_a_receiver_without_the_base_is_told_what_to_do(self) -> None:
         self.send({"a": 1, "pad": "z" * 900})
         envelope = self.send({"a": 2, "pad": "z" * 900})
-        done = self.run_cli("handoff", "receive", "-", "--hold", "h", stdin=envelope, code=1)
+        done = self.run_cli("handoff", "receive", "-", "--hold", "h", stdin=envelope, code=3)
         self.assertIn("--keyframe", done.stderr)
         self.run_cli(
             "handoff", "receive", "-", "--hold", "h", stdin=self.send({"a": 2, "pad": "z" * 900}, "--keyframe")
         )
+
+    def test_a_skipped_update_is_never_called_verified(self) -> None:
+        pad = {f"k{n}": f"value number {n}" for n in range(30)}
+        first, skipped, last = (self.send({**pad, "a": a, "b": b}) for a, b in ((1, 1), (2, 1), (2, 2)))
+        receive = ("handoff", "receive", "-", "--hold", "h")
+        held = self.run_cli(*receive, stdin=first).stdout
+        self.assertIn("verified", held)
+
+        stopped = self.run_cli(*receive, stdin=last, code=3)
+        self.assertEqual(stopped.stdout, "")
+        self.assertNotIn("verified", stopped.stderr)
+        self.assertIn("1 change at '/b'", stopped.stderr)
+        self.assertEqual(self.run_cli(*receive, stdin=first).stdout, held)  # nothing was saved
+
+        merged = self.run_cli(*receive, "--merge", stdin=last, code=3)
+        self.assertNotIn("verified", merged.stdout + merged.stderr)
+        self.assertIn("does NOT match", merged.stdout)
+        self.assertNotIn(json.loads(last)["next"], merged.stdout)
+        keyframe = self.send({**pad, "a": 2, "b": 2}, "--keyframe")
+        self.assertIn(f"{json.loads(last)['next']} verified", self.run_cli(*receive, stdin=keyframe).stdout)
+
+    def test_receiving_the_skipped_update_catches_up(self) -> None:
+        pad = {f"k{n}": f"value number {n}" for n in range(30)}
+        envelopes = [self.send({**pad, "a": n}) for n in range(3)]
+        receive = ("handoff", "receive", "-", "--hold", "h")
+        self.run_cli(*receive, stdin=envelopes[0])
+        self.run_cli(*receive, stdin=envelopes[2], code=3)
+        for envelope in envelopes[1:]:
+            self.assertIn("verified", self.run_cli(*receive, stdin=envelope).stdout)
 
     def test_bad_json_and_bad_hashes(self) -> None:
         self.run_cli("handoff", "send", "-", stdin="{nope", code=2)
@@ -166,7 +250,15 @@ class HandoffTests(CliCase):
 
 class BenchmarkTests(CliCase):
     def test_recorded_results_reproduce(self) -> None:
-        self.assertIn("reproduced", self.run_cli("benchmark", "--check").stdout)
+        done = self.run_cli("benchmark", "--check", "--estimate-only")
+        self.assertIn("reproduced: estimate", done.stdout)
+        self.assertIn("Not checked: tiktoken", done.stdout)
+
+    def test_a_check_without_tiktoken_fails_instead_of_skipping(self) -> None:
+        self.file("tiktoken.py", "raise ImportError('hidden for this test')\n")
+        done = self.run_cli("benchmark", "--check", code=1, env={"PYTHONPATH": str(self.folder)})
+        self.assertNotIn("reproduced", done.stdout)
+        self.assertIn("--estimate-only", done.stderr)
 
 
 if __name__ == "__main__":

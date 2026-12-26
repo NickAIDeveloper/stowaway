@@ -2,7 +2,9 @@
 
     python3 benchmarks/run_benchmarks.py            print the results
     python3 benchmarks/run_benchmarks.py --write    also rewrite RESULTS.md, results.json, README table
-    python3 benchmarks/run_benchmarks.py --check    exit 1 if results differ from results.json
+    python3 benchmarks/run_benchmarks.py --check    exit 1 if results differ from results.json or RESULTS.md
+                                                    needs tiktoken, which counted the README table
+    ... --check --estimate-only                     check only the built-in estimator's results
 
 The workloads are synthetic and seeded (see fixtures.py). These benchmarks measure tokens,
 modelled cost, and whether planted evidence survives. They do not run a language model, so they
@@ -452,12 +454,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--estimate-only", action="store_true", help="with --check, leave out the tiktoken results")
     args = parser.parse_args()
+    if args.estimate_only and not args.check:
+        parser.error("--estimate-only goes with --check")
     results = [run("estimate")]
-    try:
-        results.insert(0, run("tiktoken"))
-    except RuntimeError as error:
-        print(f"note: {error}", file=sys.stderr)
+    if not args.estimate_only:
+        try:
+            results.insert(0, run("tiktoken"))
+        except RuntimeError as error:
+            print(f"note: {error}", file=sys.stderr)
+            if args.check:
+                print(
+                    "not checked: the README table is counted with tiktoken. Install it, or pass --estimate-only "
+                    "to check the built-in estimator alone",
+                    file=sys.stderr,
+                )
+                return 1
     saved = ROOT / "benchmarks" / "results.json"
     if args.check:
         recorded = {r["counter"]: r for r in json.loads(saved.read_text(encoding="utf-8"))}
@@ -465,7 +478,12 @@ def main() -> int:
             if json.loads(json.dumps(result)) != recorded.get(result["counter"]):
                 print(f"results for {result['counter']} differ from results.json", file=sys.stderr)
                 return 1
-        print(f"reproduced: {', '.join(str(r['counter']) for r in results)}")
+        page = (ROOT / "benchmarks" / "RESULTS.md").read_text(encoding="utf-8")
+        if not args.estimate_only and markdown(results) != page:
+            print("RESULTS.md differs from the results", file=sys.stderr)
+            return 1
+        left_out = ". Not checked: tiktoken, which counted the README table" if args.estimate_only else ""
+        print(f"reproduced: {', '.join(str(r['counter']) for r in results)}{left_out}")
         return 0
     text = markdown(results)
     if args.write:

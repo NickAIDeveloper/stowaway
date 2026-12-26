@@ -9,12 +9,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
 import random  # noqa: E402
+import time  # noqa: E402
 import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
 
 import context_distiller  # noqa: E402
 import fixtures  # noqa: E402
-from context_distiller import audit, clean_lines, distill_log, is_outcome, locations, read_places, severity  # noqa: E402
+from alarms import alarm  # noqa: E402
+from context_distiller import audit, clean_lines, distill_log, is_outcome, level_of, locations, read_places, severity  # noqa: E402
 from tokens import TokenCounter  # noqa: E402
 
 COUNT = TokenCounter("estimate")
@@ -66,7 +68,133 @@ class SeverityTests(unittest.TestCase):
         self.assertTrue(is_outcome("Build failed with 7 errors"))
 
 
+# Each of these was lost by the first version, which still said "audit passed".
+LOST_BEFORE = (
+    "/usr/bin/ld: player.o: undefined reference to ~Player::Spawn()'".replace("~", chr(96)),
+    "CRITICAL: save file corrupted at slot nine",
+    "Segmentation fault (core dumped)",
+    "src/a.c:12: error: expected 0 errors, got three",
+    "ERROR 3 suites broke in Physics, 0 warnings",
+    "npm ERR! code ELIFECYCLE",
+)
+TROUBLE = (
+    *LOST_BEFORE,
+    "FATAL: could not bind port",
+    "ld: symbol(s) not found for architecture arm64",
+    "collect2: ld returned 1 exit status",
+    "main.obj : unresolved external symbol _spawn",
+    "Thread 1 received SIGSEGV",
+    "AssertionError: hp is negative",
+    "panic: runtime error: index out of range [5]",
+    "thread 'main' panicked at src/main.rs:4:5",
+    "Process exited with code 139",
+    "exit status 2",
+    "Exit code: 0xC0000005",
+    "make: *** [Makefile:12: all] Aborted",
+    "Killed process 4121 (game) total-vm:9000kB",
+    "Unhandled exception. System.IO.IOException",
+    "An unexpected error.",
+    "bash: gradlew: command not found",
+    "open /srv/data: permission denied",
+    "--- FAIL: TestSpawn (0.02s)",
+    "not ok 4 - spawns a player",
+    "worker 0 failed",
+    "connect failed: 0 bytes read",
+    "ERROR: 0 tests collected",
+    "error-page.tsx written, then error: disk full",
+    "ERROR: build failed: missing key",
+    "tests failed to compile, 0 errors reported",
+    "E0102 10:11:12.000001 7 main.cc:9] lost the disk",
+    "01-02 10:11:12.123  1702  2395 E Activity: lost the window",
+    "last_error=139",
+    "Module not found: Can't resolve './hud'",
+    "read ECONNRESET",
+    "Program terminated with signal SIGTRAP",
+    "Test run: 1 test errored",
+    "AddressSanitizer: heap-use-after-free on address 0x6020",
+)
+FINE = (
+    "0 errors, 0 warnings",
+    "Compiled with 0 warnings and 0 errors.",
+    "no errors found",
+    "errors: 0, warnings: 0",
+    "Failures: 0 Errors: 0",
+    "error=0 dropped=0",
+    "0 error(s), 0 warning(s)",
+    "12 passed, 0 failed",
+    "Compiling src/error_handler.c",
+    "bundled error-page.tsx in 4 ms",
+    "GET /srv/www/error/index 200",
+    "Process exited with code 0",
+    "mirror synced",
+)
+
+
+class DetectorTests(unittest.TestCase):
+    def test_each_detector_alone_recognises_what_was_lost(self) -> None:
+        for line in LOST_BEFORE:
+            with self.subTest(line=line):
+                self.assertEqual(severity(line), "error")
+                self.assertTrue(alarm(line))
+
+    def test_trouble_is_never_filed_as_routine(self) -> None:
+        for line in TROUBLE:
+            with self.subTest(line=line):
+                self.assertTrue(alarm(line))
+                self.assertTrue(level_of(line) or is_outcome(line))
+                self.assertIn(line.split(" E ")[-1], digest(line).text)
+
+    def test_a_zero_count_never_excuses_trouble_on_the_same_line(self) -> None:
+        for trouble in (
+            "ERROR disk full",
+            "CRITICAL disk full",
+            "a.c:3: error: bad",
+            "warning: unused x",
+            "Segmentation fault",
+        ):
+            for zero in ("0 errors", "0 warnings", "no failures", "errors: 0", "0 failed", "failed=0"):
+                for line in (f"{trouble}, {zero}", f"{zero}, {trouble}"):
+                    with self.subTest(line=line):
+                        self.assertTrue(severity(line))
+                        self.assertTrue(alarm(line))
+
+    def test_counts_of_nothing_and_file_names_are_routine(self) -> None:
+        for line in FINE:
+            with self.subTest(line=line):
+                self.assertIsNone(severity(line))
+                self.assertFalse(alarm(line))
+
+
 class DigestTests(unittest.TestCase):
+    def test_the_reviewers_log_keeps_every_planted_failure(self) -> None:
+        noise = [f"12:00:{n % 60:02} INFO loading asset {n}" for n in range(400)]
+        noise += [f"12:01:0{n} INFO stage {letter * 6} step {n}" for letter in "abcdefghijkl" for n in range(5)]
+        noise += [f"12:02:0{n} INFO unique {letter * 6} event" for n, letter in enumerate("mnopqrstuv")]
+        planted = [f"12:03:0{n} {line}" for n, line in enumerate(LOST_BEFORE)]
+        result = distill_log("\n".join(noise + planted) + "\n", COUNT)
+        self.assertTrue(result.changed, result.reason)
+        for line in LOST_BEFORE:
+            self.assertIn(line, result.text)
+
+    def test_every_failed_outcome_is_shown(self) -> None:
+        failed = [f"suite {name} tests failed" for name in ("physics", "audio", "network")]
+        result = digest(*failed, *[f"suite s{n} tests passed" for n in range(30)])
+        self.assertTrue(result.changed, result.reason)
+        for line in failed:
+            self.assertIn(line, result.text)
+
+    def test_an_error_drawn_over_by_a_progress_bar_is_kept(self) -> None:
+        self.assertIn("ERROR disk full", digest("10%\rERROR disk full\r100%").text)
+
+    def test_a_long_line_cannot_hide_trouble_or_hang(self) -> None:
+        for body in ("a", "error/", "error-", "0a", "test ", "a.", " "):
+            started = time.perf_counter()
+            digest((body * 32_000)[:32_000])
+            self.assertLess(time.perf_counter() - started, 2, body)
+        result = digest("x" * 5000 + " ERROR disk full")
+        self.assertFalse(result.changed)
+        self.assertIn("too long", result.reason)
+
     def test_every_planted_fact_survives_for_many_seeds(self) -> None:
         for seed in range(8):
             log = fixtures.game_log(seed)
@@ -161,6 +289,23 @@ class RefusalTests(unittest.TestCase):
         self.assertFalse(result.changed)
         self.assertEqual(result.text, text)
         self.assertIn("audit failed", result.reason)
+
+    def test_the_audit_does_not_trust_the_code_it_checks(self) -> None:
+        # Blind every pattern the digest is built from. The audit still has to notice.
+        text = "\n".join([*NOISE, *LOST_BEFORE, *NOISE])
+        with mock.patch.object(context_distiller, "level_of", lambda line: None):
+            result = distill_log(text, COUNT)
+        self.assertFalse(result.changed)
+        self.assertIn("audit failed", result.reason)
+        with mock.patch.object(context_distiller, "severity", lambda line: None):
+            result = distill_log(text, COUNT)
+        self.assertTrue(result.changed, result.reason)
+        for line in LOST_BEFORE:
+            self.assertIn(line, result.text)
+
+    def test_the_detectors_share_no_code(self) -> None:
+        source = (ROOT / "scripts" / "alarms.py").read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"(?m)^\s*(?:from|import) (?!__future__|re\b|typing)")
 
     def test_the_audit_notices_each_dropped_line(self) -> None:
         log = fixtures.game_log()

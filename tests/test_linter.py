@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
 import random  # noqa: E402
+import time  # noqa: E402
 import unittest  # noqa: E402
 
 import fixtures  # noqa: E402
@@ -45,6 +46,24 @@ class RuleTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(lint(f"{line}\n{BODY}\n", COUNT).findings, [])
+
+    def test_template_slots_are_still_found(self) -> None:
+        for slot in ("{{now}}", "{{ user.session_id }}", "{{   run-date   }}", "$(date +%s)"):
+            self.assertIn("template slot", [f.rule for f in lint(f"Value {slot}\n{BODY}\n", COUNT).findings], slot)
+        self.assertEqual(lint("Hello {{ name }}\n" + BODY, COUNT).findings, [])
+
+    def test_a_hostile_line_takes_no_time(self) -> None:
+        for size in (8_000, 32_000, 64_000):
+            for line in (
+                "{{" + " " * size + "now",
+                "{{" + "now " * (size // 4),
+                "$(date" * (size // 6),
+                "/tmp/" * (size // 5),
+            ):
+                started = time.perf_counter()
+                lint(line, COUNT)
+                # It took 51.7 s for 8,000 characters. A tenth of a second is ample now, so allow for slow machines.
+                self.assertLess(time.perf_counter() - started, 1, line[:12])
 
     def test_position_decides_the_damage(self) -> None:
         early, late = lint(f"Current time: 09:41\n{BODY}\n", COUNT), lint(f"{BODY}\nCurrent time: 09:41\n", COUNT)

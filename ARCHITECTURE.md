@@ -30,10 +30,12 @@ flowchart TD
 | `team_oversight.py` | Chooses which bots to read, and audits routines |
 | `surface_audit.py` | Weighs tool definitions and skill descriptions |
 | `context_distiller.py` | Digests logs and checks the digest |
+| `alarms.py` | The audit's own detector of failures and warnings |
 | `project_graph.py` | Slices code and scenes to a budget |
-| `merkle.py` | Sends state changes that prove themselves |
+| `merkle.py` | Sends state changes, and checks where they land by hash |
 | `cache_linter.py` | Finds text that breaks the prompt cache |
 | `cli.py` | One command for each of these |
+| `entry.py` | Starts `cli.py` when installed with pip |
 
 Everything uses one price model, in `fare.py`. The tools differ in what they cut. They agree on what a token costs.
 
@@ -131,7 +133,7 @@ flowchart LR
 
 A log that is both duplicated and undigested is counted once. A fix that comes out negative is dropped. The order affects how the total is divided between fixes, and the report says so.
 
-## Handoffs that prove themselves
+## Handoffs checked by hash
 
 ```mermaid
 sequenceDiagram
@@ -140,16 +142,16 @@ sequenceDiagram
     participant R as Receiver
     S->>H: long text, stored under its SHA-256
     S->>R: base hash, changed paths, next hash
-    R->>R: check each path still holds the value being replaced
-    R->>R: apply, then hash the whole state
-    alt hash matches
-        R->>R: state is exactly what the sender meant
-    else base differs
-        R->>S: ask for a keyframe
+    alt receiver holds the base
+        R->>R: check each path holds the value being replaced, apply, hash the whole state
+        R->>R: hash equals next, so print verified and exit 0
+    else receiver holds something else
+        R->>R: apply nothing, list the changes, exit 3
+        R->>S: ask for a keyframe, or receive the skipped update
     end
 ```
 
-State is JSON. Each operation carries the hash of the value it replaces, so the check is per path. Two teammates can change different paths from the same base and both changes land. If they change the same path, the second is refused. A list counts as one path, because an index means something else after an insert.
+State is JSON. Each operation carries the hash of the value it replaces, so the check is per path. A receiver that does not hold the delta's base is stopped, because it may have skipped an update, and its own state cannot show that. With `receive --merge`, changes to different paths from the same base can both land, and a change to the same path is refused. A merge prints that it does not match the sender and exits 3, unless its hash happens to equal the sender's. A list counts as one path, because an index means something else after an insert.
 
 Long strings go to a content-addressed folder and the state keeps a pointer. Pointers arrive in messages, so they are treated as untrusted: only a 64-character hash is accepted, and the content is hashed again on reading.
 
@@ -158,14 +160,20 @@ Long strings go to a content-addressed folder and the state keeps a pointer. Poi
 ```mermaid
 flowchart LR
     L[Raw log] --> T[Group lines by shape] --> D[Digest]
-    L --> E[Second pass collects evidence]
-    D --> A{All evidence in the digest?}
+    L --> E[Second detector collects evidence]
+    D --> A{All recognised evidence in the digest?}
     E --> A
     A -- yes --> O[Return digest]
     A -- no --> K[Return raw log]
 ```
 
-The evidence is every location, exact count, diagnostic code, and long word on error and warning lines, plus every quoted name on error lines. The grouping code and the audit share the patterns that recognise a location and a severity, so a line that neither recognises as an error can be missed by both. The word check does not depend on the grouping.
+Two detectors decide what counts as evidence. `severity` in `context_distiller.py` uses patterns, and the digest is built from its answers. `alarm` in `alarms.py` uses a word list and token rules, shares no pattern with it, and is broader. A line that only `alarm` objects to is printed as a `check`.
+
+The audit first asks `alarm` alone. Every line it objects to needs one printed entry that holds all its words of four letters or more, and the entries must count at least as many problems as there are such lines. It then compares locations, diagnostic codes, exact counts, and quoted names on error lines. A count of zero, such as "0 warnings", is taken out of a line before it is judged, so it cannot excuse an error beside it.
+
+The first version had one detector, which the audit reused. A reviewer planted six failures in a log. The digest lost all six and still said "audit passed". Those lines are now tests. On the public logs, the old digest had also filed more than 300 failed logins from one system log under lines not shown.
+
+Limits remain. A failure worded in a way that neither detector knows is counted with the routine lines. The two parts of the audit share the patterns that strip clocks and read locations. Bare numbers are printed as a list or a range and are not audited. A failed result such as "BUILD FAILED" is printed once, without a count. A line over 2,000 characters is cut if it is routine, and makes the tool return the raw log if it reports trouble.
 
 A digest is offered only for text that looks like the output of a run. The first version also folded file listings and pages an agent had asked to read. We found that by auditing a real bot. A log left alone costs tokens. A page folded loses facts.
 
@@ -205,8 +213,8 @@ To our knowledge, in the sources we reviewed up to 27 December 2026, these are n
 | Invention | What it does | How it is checked |
 |---|---|---|
 | Fares charged to the origin | Charges a token's whole trip, in every session it entered, to the teammate who sent it. If the sender is not recorded, it is found by matching the text to what other bots wrote | Charges add up to the bill exactly |
-| Compression that can refuse | A digest is compared with its source by a second pass, and withdrawn if evidence is missing | Planted errors, and 16 public logs |
-| State deltas with conflict detection | Sends only changed paths. Separate edits merge, clashing ones are refused, and the result is proved by hash | Rebuilt exactly over 12 rounds |
+| Compression that can refuse | A digest is compared with its source by a second pass, and withdrawn if evidence it recognises is missing | Planted errors, and 16 public logs |
+| State deltas with conflict detection | Sends only changed paths. A result is called verified only when its hash equals the sender's. A skipped update is stopped. Separate edits can be merged on request, and clashing ones are refused | Rebuilt exactly over 12 rounds |
 | Break-even for each kind of cargo | One price model answers paste or point, delegate or stay, keep or remove, pin or defer | Compared with call-by-call bills |
 | Schedules priced as a question | Turns a routine's history into "this schedule makes sense only if an hour's notice is worth this much" | Checked by simulation |
 | Fixes that are re-priced in turn | Edits the transcripts, bills them again, drops any fix that costs money, and compares with last week | No saving is counted twice |
@@ -275,7 +283,7 @@ Titles, authors, and dates were checked on arXiv or Crossref on 26 and 27 Decemb
 - Pranav Varshney. [The Cost of Saying Hello: An Empirical Study of Handshake Overhead in AI Agent Communication Protocols](https://arxiv.org/abs/2610.30151). 2026-08. Measures what introductions between agents cost per capability.
 - Arun Malik et al. [MCP vs CLI for AI Agents: A Comparative Analysis of Tool Integration Strategies for Autonomous Systems](https://arxiv.org/abs/2610.30157). 2026-07. Compares the two ways to give an agent tools. Our tools are a command line for this reason: no definitions to carry.
 - Sajjad Khan. [Token Budgets: An Empirical Catalog of 63 LLM-Agent Budget-Overrun Incidents, with an Affine-Typed Rust Mitigation as a Case Study](https://arxiv.org/abs/2606.04056). 2026-06. 63 budget overruns, sorted by cause.
-- Tianyu Fu et al. [Cache Engineering for Agents](https://arxiv.org/abs/2610.28577). 2026-10. Treats the cache as something an agent designer plans for.
+- Tianyu Fu et al. [Cache Engineering for Agents](https://arxiv.org/abs/2610.28577). 2026-10. Agents control their own active cache directly. They drop parts of it without editing the history or re-reading what they keep. That works inside the server. We can only shape the text.
 - Hongqiu Ni et al. [TOPAS: Workflow-Aware Prefix-State Scheduling for Multi-Agent LLM Serving](https://arxiv.org/abs/2608.25523). 2026-08. Accepted for AAAI 2027. Schedules shared prefixes across a workflow, inside the server.
 - Enbo Wang et al. [PAP-ACE: Intra-Round Early Stopping for Token-Efficient Reasoning in Search Agents](https://arxiv.org/abs/2612.35059). 2026-12. Stops a search agent's reasoning early. Works inside a turn, where we work between them.
 - Mingxin Li et al. [Scaling LLM Agent Tool Access: The MCP Gateway](https://arxiv.org/abs/2607.15593). 2026-07. One gateway in front of many tool servers.

@@ -61,7 +61,10 @@ RULES: Final = (
     Rule(
         "template slot",
         re.compile(
-            r"\{\{\s*[\w.\- ]*(?:now|date|time|uuid|random|count|id|status)[\w.\- ]*\s*\}\}|\$\((?:date|uuidgen)[^)]*\)",
+            # Find the closing braces first, and look no further than a slot could reach. Without both,
+            # an unclosed "{{" before a long run of spaces takes minutes.
+            r"\{\{(?=[\w.\-\s]{0,200}\}\})[\w.\-\s]*?(?:now|date|time|uuid|random|count|id|status)[\w.\-\s]*\}\}"
+            r"|\$\((?:date|uuidgen)[^)]{0,200}\)",
             re.I,
         ),
         1.0,
@@ -93,7 +96,7 @@ RULES: Final = (
     ),
     Rule(
         "temporary path",
-        re.compile(r"/tmp/[\w./-]*\d[\w./-]*|/var/folders/[\w./-]+"),
+        re.compile(r"/tmp/[\w./-]{0,200}\d[\w./-]*|/var/folders/[\w./-]+"),
         0.8,
         "temporary paths are created per run",
     ),

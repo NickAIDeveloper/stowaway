@@ -356,6 +356,8 @@ def allocate_budget(jobs: Sequence[Job], budget: float) -> dict[str, float]:
     bisection on ln(lam) finds the split. Jobs whose first token is worth less than lam get
     nothing. That is an answer, and it tells the Chief of Staff what not to start.
     """
+    if not all(map(math.isfinite, [budget, *(x for j in jobs for x in (j.weight, j.tau))])):
+        raise ValueError("budget, weights and taus must be finite numbers")
     if budget < 0 or any(j.weight <= 0 or j.tau <= 0 for j in jobs):
         raise ValueError("budget must be non-negative; weights and taus positive")
     if len({j.name for j in jobs}) != len(jobs):

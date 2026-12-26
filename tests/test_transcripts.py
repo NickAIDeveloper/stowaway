@@ -81,6 +81,21 @@ class NativePageTests(unittest.TestCase):
         self.assertEqual({s.agent for s in load([self.folder])}, {"Builder", "Tester"})
 
 
+class FolderTests(unittest.TestCase):
+    def test_links_out_of_the_folder_are_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            inside, outside = Path(temporary, "in"), Path(temporary, "out")
+            inside.mkdir()
+            outside.mkdir()
+            line = '{"session": "%s", "agent": "a", "kind": "user", "text": "hello"}\n'
+            (inside / "mine.jsonl").write_text(line % "mine", encoding="utf-8")
+            (outside / "secret.jsonl").write_text(line % "secret", encoding="utf-8")
+            (inside / "link.jsonl").symlink_to(outside / "secret.jsonl")
+            (inside / "linked").symlink_to(outside, target_is_directory=True)
+            (inside / "gone.jsonl").symlink_to(outside / "missing.jsonl")
+            self.assertEqual([session.id for session in load([inside])], ["mine"])
+
+
 class SenderTests(unittest.TestCase):
     def test_a_message_sent_through_a_tool_is_charged_to_its_author(self) -> None:
         call = f"SendMessage({json.dumps({'to': 'qa', 'message': BODY})})"

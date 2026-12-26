@@ -100,7 +100,9 @@ def load_catalog(paths: Iterable[str | Path]) -> list[Item]:
     items: list[Item] = []
     for path in map(Path, paths):
         if path.is_dir():
-            items += [item for file in sorted(path.rglob("SKILL.md")) if (item := _skill(file))]
+            # A link inside the folder could point at any file on the computer, so skip them all.
+            files = sorted(file for file in path.rglob("SKILL.md") if file.is_file() and not file.is_symlink())
+            items += [item for file in files if (item := _skill(file))]
         elif path.suffix == ".md":
             items += [item] if (item := _skill(path)) else []
         else:

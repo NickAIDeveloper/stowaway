@@ -4,11 +4,11 @@
 
 An agent re-sends its context on every call. A 9,000-token log pasted once and carried for 40 calls is billed like 96,750 fresh tokens at the prices used here, even with a perfect cache. Paste it to three teammates and you pay three more times. Those are stowaways.
 
-Stowaway is a skill, a command line tool, and a Grok Bot that works beside your Chief of Staff. It prices each token's whole trip, charges it to the bot that put it on board, and hands you a smaller replacement that has been checked against the original.
+Stowaway is a skill, a command line tool, and a Grok Bot that works beside your Chief of Staff. It prices each token's whole trip, charges it to the bot that put it on board, and hands you a smaller replacement, with a stated check of what it kept.
 
 Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
 
-## Measured
+## Benchmarks (synthetic)
 
 <!-- benchmarks -->
 | Workload | Before | After | Change | What was checked |
@@ -24,7 +24,7 @@ Python 3.10+, standard library only. No proxy, no telemetry, no model calls.
 | Routine prompt shared between runs | 1.3% | 97.1% | | measured on 24 consecutive renderings |
 <!-- /benchmarks -->
 
-Reproduce it with `python3 scripts/cli.py benchmark --check`. [Full results](benchmarks/RESULTS.md).
+This table is counted with `tiktoken` (`o200k_base`). To reproduce it, run `pip install tiktoken`, then `python3 scripts/cli.py benchmark --check`. Without `tiktoken` that command fails and says why. Add `--estimate-only` to check the built-in estimator's results instead. [Full results](benchmarks/RESULTS.md).
 
 Read these numbers with care:
 
@@ -34,12 +34,14 @@ Read these numbers with care:
 - "Raw habits" means pasting whole logs. If your team already runs `grep`, look at the fairer rows.
 - The tool row compares with keeping every definition pinned. Against a platform that already loads every tool on demand, the choice saved 21%.
 
-We also ran the tools on [public data we did not write](benchmarks/REAL_WORLD.md): 16 system logs, and 133 Godot projects. The digest passed its audit on 14 logs and refused two.
+We also ran the tools on [public data we did not write](benchmarks/REAL_WORLD.md): 16 system logs, and 133 Godot projects. The digest passed its own audit on 15 logs and refused one.
 
 ## Try it
 
 ```bash
 git clone https://github.com/OWNER/stowaway && cd stowaway
+
+# Optional: pip install . adds a "stowaway" command that does the same as python3 scripts/cli.py
 
 # Paste in your usage breakdown: which bots are worth reading?
 python3 scripts/cli.py triage usage.txt
@@ -83,7 +85,7 @@ The next audit checks whether each fix worked. [Team instructions](bot/TEAM_INST
 
 **The sender pays.** A per-session profiler blames the bot that read a log. Stowaway blames the bot that pasted it. In the benchmark team, the builder bot goes from 18.0% of the cost to 64.6%, which changes who you talk to.
 
-**Every digest is audited.** After collapsing a log, a second pass takes every error and warning line and checks its location, count, code, and long words against the printed digest. If anything is missing you get the raw log back.
+**Every digest is audited.** Two separately written detectors look for trouble in a log. The second one rereads the raw log and checks that each line it recognises as a failure or warning has an entry in the printed digest with its long words. Locations, counts, and codes are checked too. If anything is missing you get the raw log back. It can only check what it recognises: a failure worded in a way neither detector knows is folded with the routine lines.
 
 **It says no.** Removing old context can cost more than carrying it. Delegating a small job usually does. `route` works out the break-even instead of assuming that smaller is cheaper.
 
@@ -100,8 +102,8 @@ Stowaway combines published research with parts of its own. The ingredients are 
 **Added by us**, and new to our knowledge in the sources we reviewed up to 27 December 2026:
 
 - **Fares charged to the origin.** A token's whole trip, across every bot that carried it, goes on the bill of the bot that sent it.
-- **Compression that can refuse.** Every digest is checked against its source, and withdrawn if evidence is missing.
-- **State deltas with conflict detection.** Teammates send changed paths. Separate edits merge, clashing edits are refused, and a hash proves the result.
+- **Compression that can refuse.** Every digest is checked against its source, and withdrawn if evidence the audit recognises is missing.
+- **State deltas with conflict detection.** Teammates send changed paths. The receiver is told `verified` only when its hash equals the sender's. A skipped update stops with exit code 3. Merging separate edits is a choice, and a merge is never called verified.
 - **One break-even for every choice.** Paste or point, delegate or stay, keep or remove, pin or defer, all from the same price model.
 - **A native overseer.** Triage, evidence, origin, approval, and follow-up, run by one bot beside a Chief of Staff.
 
@@ -127,6 +129,7 @@ pstack makes one agent disciplined. Stowaway prices the traffic between agents. 
 - Transcripts have to be readable. In Grok Bot, Stowaway can read your own bots. They carry no system prompt or tool definitions, so its bill is lower than the real one. Elsewhere, bots export their own.
 - Reading transcripts costs usage. That is why it checks usage first.
 - Project parsing uses patterns, not a compiler. It can miss a reference built at run time.
+- The digest recognises failures by their wording and by common log formats, mostly in English. It prints bare numbers as a list or a range, and does not audit them. For a rare fault, open the raw log.
 - The digest refuses anything that does not look like the output of a run. A log with no times, levels, or results is refused too.
 - Token counts use a built-in estimator unless `tiktoken` is installed. [How far off it is](benchmarks/CALIBRATION.md).
 

@@ -157,13 +157,13 @@ _DECLARATION: Final = {
     ".cs": r"^\s*(?:\[[^\]]+\]\s*)*(?:(?:public|private|protected|internal|static|sealed|abstract|partial|override|virtual|async|readonly|unsafe|extern|new)\s+)+[^=;]*[({;]?.*|^\s*(?:class|struct|interface|enum|namespace)\s.*",
 }
 _DECLARATION_DEFAULT: Final = (
-    r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:class|interface|type|enum|function|struct|namespace)\s.*"
+    r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:class|interface|type|enum|function|struct|namespace)\s.*"
     r"|^(?:export\s+)?(?:const|let|var)\s+\w+.*"
     r"|^\s+(?:(?:public|private|protected|static|async|readonly|override)\s+)*\w+\s*\([^)]*\)\s*(?::\s*[^{]+)?\{\s*$"
 )
 _CONTROL: Final = re.compile(r"^\s*(?:if|for|while|switch|catch|return|else|do|using)\b")
 _DEFINES: Final = re.compile(
-    r"^\s*(?:export\s+|default\s+|public\s+|internal\s+|sealed\s+|abstract\s+|static\s+|partial\s+|readonly\s+|unsafe\s+|pub\s+)*"
+    r"^[ \t]*(?:export\s+|default\s+|public\s+|internal\s+|sealed\s+|abstract\s+|static\s+|partial\s+|readonly\s+|unsafe\s+|pub\s+)*"
     r"(?:class_name|class|struct|interface|enum|trait|type)\s+(\w+)",
     re.MULTILINE,
 )
@@ -183,7 +183,7 @@ def _code_outline(text: str, suffix: str) -> str:
 _SHADER_LINE: Final = re.compile(
     r"^\s*(?:shader_type .*|render_mode .*|uniform .*|(?:global |instance )uniform .*|varying .*|#include .*|Shader \".*"
     r"|Tags\s*\{.*|Pass\b.*|Name \".*|#pragma .*|(?:void|half4?|float[234]?|fixed4|vec[234]|v2f|fn)\s+\w+\s*\(.*"
-    r"|\s*(?:\[[^\]]+\]\s*)*_\w+\s*\(\".*)"
+    r"|(?:\[[^\]]+\]\s*)*_\w+\s*\(\".*)"
 )
 
 
@@ -222,8 +222,12 @@ def _draw(nodes: list[SceneNode], depth: int = 1) -> list[str]:
     return rows
 
 
-_ATTRIBUTE: Final = re.compile(r'(\w+)=((?:Ext|Sub)Resource\(\s*"?[^")]+"?\s*\)|"(?:[^"\\]|\\.)*"|[^\s\]]+)')
-_RESOURCE_ID: Final = re.compile(r'ExtResource\(\s*"?([^")]+?)"?\s*\)')
+# These run on whole lines of files we did not write. The lookbehind stops a long word being tried
+# again from each of its letters, and no two neighbouring parts can match the same character.
+_ATTRIBUTE: Final = re.compile(
+    r'(?<!\w)(\w+)=((?:Ext|Sub)Resource\([ \t]*"?[^\s")]+"?[ \t]*\)|"(?:[^"\\]|\\.)*"|[^\s\]]+)'
+)
+_RESOURCE_ID: Final = re.compile(r'ExtResource\([ \t]*"?([^\s")]+)"?[ \t]*\)')
 
 
 def _godot_sections(text: str) -> Iterable[tuple[str, dict[str, str], list[str]]]:
@@ -303,11 +307,11 @@ def _unity_outline(text: str, guid_to_path: dict[str, str]) -> str:
     documents = {m[1]: (m[2], m[3]) for m in _UNITY_DOCUMENT.finditer(text)}
 
     def reference(body: str, key: str) -> str:
-        match = re.search(rf"^\s*{key}: \{{fileID: (-?\d+)", body, re.MULTILINE)
+        match = re.search(rf"^[ \t]*{key}: \{{fileID: (-?\d+)", body, re.MULTILINE)
         return match[1] if match else "0"
 
     def asset(body: str, key: str) -> str:
-        match = re.search(rf"{key}: \{{[^}}]*guid: ([0-9a-f]{{32}})", body)
+        match = re.search(rf"{key}: \{{[^}}]{{0,400}}guid: ([0-9a-f]{{32}})", body)
         return PurePosixPath(guid_to_path.get(match[1], f"guid:{match[1][:8]}")).name if match else "?"
 
     components: dict[str, list[str]] = defaultdict(list)
@@ -315,7 +319,7 @@ def _unity_outline(text: str, guid_to_path: dict[str, str]) -> str:
     nodes: dict[str, SceneNode] = {}
     for identity, (kind, body) in documents.items():
         if kind == "GameObject":
-            name = re.search(r"^\s*m_Name: ?(.*)$", body, re.MULTILINE)
+            name = re.search(r"^[ \t]*m_Name: ?(.*)$", body, re.MULTILINE)
             nodes[identity] = SceneNode(name[1].strip() if name else "?", "")
         elif kind == "PrefabInstance":
             nodes[identity] = SceneNode("prefab", f"instance of {asset(body, 'm_SourcePrefab')}")
@@ -344,13 +348,13 @@ def _unity_outline(text: str, guid_to_path: dict[str, str]) -> str:
 # --- ECS contracts --------------------------------------------------------------------------
 
 _COMPONENT: Final = re.compile(
-    r"(?:struct|class)\s+(\w+)\s*(?::|extends)\s*[^{\n]*\b(?:IComponentData|IBufferElementData|ISharedComponentData|Component)\b"
-    r"|#\[derive\([^)]*\b(?:Component|Resource)\b[^)]*\)\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:struct|enum)\s+(\w+)"
+    r"(?:struct|class)\s+(\w+)\s*(?::|extends)\s*[^{\n]{0,400}\b(?:IComponentData|IBufferElementData|ISharedComponentData|Component)\b"
+    r"|#\[derive\([^)]{0,400}\b(?:Component|Resource)\b[^)]{0,400}\)\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:struct|enum)\s+(\w+)"
     r"|(?:const|let|var)\s+(\w+)\s*=\s*defineComponent\b"
 )
 _SYSTEM: Final = re.compile(
-    r"(?:struct|class)\s+(\w+)\s*(?::|extends)\s*[^{\n]*\b(?:ISystem|SystemBase|IJobEntity|System)\b"
-    r"|\bfn\s+(\w+)\s*(?:<[^>]*>)?\s*\((?=[^{]*\b(?:Query|Res|ResMut)<)"
+    r"(?:struct|class)\s+(\w+)\s*(?::|extends)\s*[^{\n]{0,400}\b(?:ISystem|SystemBase|IJobEntity|System)\b"
+    r"|\bfn\s+(\w+)\s*(?:<[^>]*>)?\s*\((?=[^{]{0,2000}\b(?:Query|Res|ResMut)<)"
     r"|(?:const|let|var|function)\s+(\w*[sS]ystem)\b"
 )
 
@@ -463,7 +467,7 @@ class ProjectGraph:
                 if found := self._resolve(node.path, target[0] or target[1]):
                     self._connect(node.path, found)
             if node.path.endswith(".py"):
-                for dots, module in re.findall(r"^\s*(?:from|import)\s+(\.*)([\w.]+)", node.text, re.M):
+                for dots, module in re.findall(r"^[ \t]*(?:from|import)\s+(\.*)([\w.]+)", node.text, re.M):
                     # One leading dot is this package, and each further dot climbs one folder.
                     climb = "../" * max(0, len(dots) - 1)
                     if found := self._resolve(node.path, climb + module.replace(".", "/")):

@@ -2,11 +2,11 @@
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 scripts/cli.py benchmark --check
+python3 scripts/cli.py benchmark --check --estimate-only
 ruff check . && ruff format --check . && mypy
 ```
 
-The tests need only Python 3.10+. With `tiktoken` installed, the benchmark check covers exact counts too.
+The tests need only Python 3.10+. The full check, `benchmark --check`, needs `pip install tiktoken`, because the README table is counted with it. CI runs both.
 
 ## What a change needs
 

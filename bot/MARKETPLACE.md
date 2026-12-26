@@ -42,14 +42,14 @@ The tools do not travel, so the `getting-started-with-stowaway` skill asks to do
 
 ## Before you publish
 
-1. The repository is public, and its tests pass from a fresh clone.
+1. The repository is public, and its tests pass from a fresh clone. Release `v0.1.0` is tagged, because [getting-started.md](getting-started.md) clones that tag. Push the branch and the tag. Never upload the working folder with its `.git`.
 2. `OWNER` is replaced with the real account in README.md and [getting-started.md](getting-started.md). The installed copies of the skills match.
 3. The bot's instructions match [profile.json](profile.json).
 4. The bot has no memory that names a person, company, project, private path, or chat. Remove any it has picked up.
 5. The skill text has no private path. Use `<this repo>`, not the path on your computer.
 6. The weekly routine is off, or you are content for each new owner to get it.
 7. `getting-started-with-stowaway` is set as the getting-started skill.
-8. `python3 -m unittest tests.test_docs` passes. It checks this folder for private terms and stray characters.
+8. `python3 -m unittest tests.test_docs` passes. It checks the repository for private paths, addresses, keys, and stray characters. To check for your own names too, list them one per line in a file outside the repository, and set `STOWAWAY_PRIVATE_TERMS` to its path.
 
 ## Publish
 

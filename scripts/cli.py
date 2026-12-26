@@ -2,7 +2,8 @@
 """Stowaway command line. Run ``python3 scripts/cli.py --help``.
 
 Results go to stdout and notes go to stderr, so an agent can pipe a digest onward without
-carrying the commentary. Exit codes: 0 done, 1 a check failed, 2 bad input.
+carrying the commentary. Exit codes: 0 done, 1 a check failed, 2 bad input, 3 a handoff that leaves
+the receiver out of step with the sender.
 """
 
 from __future__ import annotations
@@ -34,6 +35,24 @@ def _read(source: str) -> str:
     return Path(source).read_text(encoding="utf-8", errors="replace")
 
 
+def _read_exact(name: str) -> tuple[str, str]:
+    """Text to be edited and written back, with its line ending. Refuses what it could not restore."""
+    path = Path(name)
+    if path.is_symlink():
+        raise ValueError(f"{name} is a symlink; nothing was written. Name the real file")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{name} is not UTF-8 text (byte {error.start}); nothing was written") from error
+    crlf = text.count("\r\n")
+    endings = {"\r\n": crlf, "\n": text.count("\n") - crlf, "\r": text.count("\r") - crlf}
+    used = [ending for ending, times in endings.items() if times]
+    if len(used) > 1:
+        raise ValueError(f"{name} mixes line endings; nothing was written. Make them all the same first")
+    ending = used[0] if used else "\n"
+    return text.replace(ending, "\n"), ending
+
+
 def _note(text: str) -> None:
     print(text, file=sys.stderr)
 
@@ -41,6 +60,8 @@ def _note(text: str) -> None:
 def _prices(args: argparse.Namespace) -> fare.Prices:
     return fare.Prices(miss=args.miss, hit=args.hit, output=args.output)
 
+
+OUT_OF_STEP = 3  # the exit code for a handoff whose result is not the sender's state
 
 # --- commands -----------------------------------------------------------------------------------
 
@@ -108,7 +129,9 @@ def cmd_lint(args: argparse.Namespace) -> int:
     count = TokenCounter(args.counter)
     failed = False
     for name in args.files:
-        text = _read(name)
+        text, ending = _read_exact(name) if args.write and name != "-" else (_read(name), "\n")
+        mark = "\ufeff" if text.startswith("\ufeff") else ""  # Windows editors write one; it must stay first
+        text = text.removeprefix(mark)
         if args.against:
             gap = compare(_read(args.against), text, count)
             if gap is None:
@@ -131,7 +154,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
             if name == "-":
                 print(result.layout, end="")
             else:
-                merkle.write_atomic(Path(name), result.layout.encode())
+                merkle.write_atomic(Path(name), (mark + result.layout.replace("\n", ending)).encode())
                 _note(f"rewrote {name}")
     return 1 if failed and args.check else 0
 
@@ -185,12 +208,17 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         _note(f"[{envelope['kind']}, {count(text):,} tokens; the whole state is {count(merkle.canonical(state)):,}]")
         return 0
     envelope = json.loads(_read(args.source))
-    state, exact = merkle.open_envelope(envelope, ledger.load(args.channel, "received"))
+    state, exact = merkle.open_envelope(envelope, ledger.load(args.channel, "received"), merge=args.merge)
     ledger.save(args.channel, "received", state)
-    print(json.dumps(state, indent=2, ensure_ascii=False) if args.full else f"{merkle.root(state)} verified")
-    if not exact:
-        _note("merged onto newer local changes; tell the sender the new root")
-    return 0
+    status = "verified" if exact else "merged, does NOT match the sender"
+    print(json.dumps(state, indent=2, ensure_ascii=False) if args.full else f"{merkle.root(state)} {status}")
+    if exact:
+        return 0
+    _note(
+        f"merged {merkle.changed_paths(envelope['ops'])}. The sender holds {str(envelope['next'])[:16]!r}, you hold "
+        f"{merkle.root(state)}. Changes from a skipped update may be missing. Ask for handoff send --keyframe to get in step."
+    )
+    return OUT_OF_STEP
 
 
 def cmd_route(args: argparse.Namespace) -> int:
@@ -240,6 +268,9 @@ def cmd_route(args: argparse.Namespace) -> int:
 
 def cmd_benchmark(options: list[str]) -> int:
     script = Path(__file__).resolve().parent.parent / "benchmarks" / "run_benchmarks.py"
+    if Path(__file__).resolve().parent.name != "scripts" or not script.is_file():
+        _note("error: the benchmarks are in the repository, not in the installed package. Run this from a clone.")
+        return 2
     sys.argv = [str(script), *options]
     try:
         runpy.run_path(str(script), run_name="__main__")
@@ -324,11 +355,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=("send", "receive", "open"))
     p.add_argument("source", nargs="?", default="-", help="state file, envelope file, or cargo hash for open")
     p.add_argument("--channel", default="main", help="one name per sender and receiver pair")
-    p.add_argument("--hold", default=".stowaway", help="folder every teammate can read")
+    p.add_argument("--hold", default=".stowaway", help="folder the team shares, under one user account")
     p.add_argument("--inline-limit", type=int, default=400, help="longer strings become pointers")
     p.add_argument("--keyframe", action="store_true", help="send the whole state, after a base mismatch")
     p.add_argument("--ask", default="", help="what you want the receiver to do")
     p.add_argument("--full", action="store_true", help="print the resulting state after receive")
+    p.add_argument(
+        "--merge", action="store_true", help="receive a delta cut from another state; not verified, and exits 3"
+    )
     p.set_defaults(run=cmd_handoff)
 
     p = commands.add_parser("route", help="decide: delegate, ship, evict, or budget")
@@ -359,7 +393,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("jobs", nargs="+", metavar="NAME:WEIGHT:TAU")
     p.set_defaults(run=cmd_route)
 
-    p = commands.add_parser("benchmark", help="run the reproducible benchmarks; takes --write or --check")
+    p = commands.add_parser(
+        "benchmark", help="run the reproducible benchmarks; takes --write, or --check with --estimate-only"
+    )
     return parser
 
 
@@ -371,8 +407,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return cmd_benchmark(passed_on) if passed_on is not None else args.run(args)
     except merkle.BaseMismatch as error:
-        _note(f"base mismatch: {error}. Ask the sender to run handoff send --keyframe.")
-        return 1
+        _note(
+            f"base mismatch: {error}. Nothing was changed. Receive the update you skipped, "
+            "or ask the sender to run handoff send --keyframe."
+        )
+        return OUT_OF_STEP
     except merkle.Conflict as error:
         _note(f"conflict: {error}. Nothing was changed.")
         return 1

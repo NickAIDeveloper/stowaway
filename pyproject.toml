@@ -1,13 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "stowaway"
 version = "0.1.0"
 description = "Find the tokens riding free in your agent team, and put them off."
+readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = []
 
 [project.optional-dependencies]
 exact = ["tiktoken"]
+
+[project.scripts]
+stowaway = "stowaway.entry:main"
+
+# The scripts folder is installed as the package "stowaway", so its modules stay out of the way of
+# other packages. See scripts/entry.py.
+[tool.setuptools]
+packages = ["stowaway"]
+package-dir = { stowaway = "scripts" }
 
 [tool.ruff]
 line-length = 120
@@ -16,7 +30,8 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "B", "UP", "SIM"]
 # Long lines here are messages, fixtures and patterns. Splitting them would hurt reading.
-ignore = ["E501", "E731"]
+# A word list reads better as words than as sixty quoted strings.
+ignore = ["E501", "E731", "SIM905"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402"]

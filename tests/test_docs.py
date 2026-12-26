@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
 import json  # noqa: E402
+import os  # noqa: E402
 import re  # noqa: E402
 import unittest  # noqa: E402
 
@@ -18,6 +19,21 @@ from tokens import TokenCounter  # noqa: E402
 
 PAGES = sorted([*ROOT.glob("*.md"), *ROOT.glob("bot/*.md"), *ROOT.glob("benchmarks/*.md")])
 COUNT = TokenCounter("estimate")
+PRIVATE = {
+    "a path on someone's computer": r"/(?:home|Users|mnt)/\w|[A-Z]:\\Users\\\w",
+    "a project in a private workspace": r"/workspace/(?!stowaway(?![\w-]))\w",
+    "an email address": r"\w@(?!stowaway\.invalid)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b",
+    "a key": r"sk-(?:proj|ant|live)|-{5}BEGIN|gh[pousr]_\w{30}|AKIA[0-9A-Z]{16}|xox[bap]-\w",
+    "an internal id": r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+}
+SKIPPED = {".git", "__pycache__", "build", "dist", ".stowaway", ".mypy_cache", ".ruff_cache"}
+
+
+def _published() -> list[tuple[Path, str]]:
+    """Every text file a reader of the repository would get."""
+    files = [p for p in ROOT.rglob("*") if p.is_file() and not SKIPPED & set(p.relative_to(ROOT).parts)]
+    names = {".md", ".py", ".json", ".toml", ".yml", ""}
+    return [(p, p.read_text(encoding="utf-8")) for p in sorted(files) if p.suffix in names]
 
 
 class DocsTests(unittest.TestCase):
@@ -50,14 +66,46 @@ class DocsTests(unittest.TestCase):
         self.assertRegex(text, r"\A---\nname: stowaway\ndescription: Use when ")
 
     def test_no_stray_characters_or_private_terms(self) -> None:
-        # Built from pieces so that this file does not match itself.
-        private = ["/home" + "/", "sk" + "-proj", "-----" + "BEGIN", "@" + "gmail"]
         marks = [chr(0x2039), chr(0x203A), chr(0xFFFD), chr(0x2014), chr(0x2013)]
-        for path in ROOT.rglob("*"):
-            if path.suffix in {".md", ".py", ".json", ".toml", ".yml"} and ".git" not in path.parts:
-                text = path.read_text(encoding="utf-8")
-                for term in private + marks:
-                    self.assertNotIn(term, text, f"{path.name}: {term!r}")
+        for path, text in _published():
+            for mark in marks:
+                self.assertNotIn(mark, text, f"{path.name}: {mark!r}")
+            for what, pattern in PRIVATE.items():
+                found = re.search(pattern, text)
+                self.assertIsNone(found, f"{path.name}: {what}: {found and found[0]!r}")
+
+    def test_the_private_patterns_work(self) -> None:
+        # Built from pieces so that this file does not match itself.
+        samples = {
+            "a path on someone's computer": [
+                "/home" + "/ann/x",
+                "/Users" + "/ann/x",
+                "C:" + "\\Users\\ann",
+                "/mnt" + "/bot/x",
+            ],
+            "a project in a private workspace": ["/workspace" + "/my-game/a.py", "/workspace" + "/stowaway-private"],
+            "an email address": ["ann" + "@" + "example.org", "1+ann" + "@" + "users.noreply.github.com"],
+            "a key": ["sk" + "-proj-abc", "-----" + "BEGIN", "ghp" + "_" + "a" * 36, "AKIA" + "A" * 16],
+            "an internal id": ["01234567" + "-89ab-4cde-8f01-23456789abcd"],
+        }
+        self.assertEqual(samples.keys(), PRIVATE.keys())
+        for what, texts in samples.items():
+            for text in texts:
+                self.assertRegex(text, PRIVATE[what])
+        self.assertNotRegex(
+            "/workspace" + "/stowaway/scripts and /workspace" + "/stowaway.",
+            PRIVATE["a project in a private workspace"],
+        )
+
+    @unittest.skipUnless(
+        os.environ.get("STOWAWAY_PRIVATE_TERMS"), "set STOWAWAY_PRIVATE_TERMS to a file of your own names"
+    )
+    def test_no_names_from_the_publishers_own_list(self) -> None:
+        # The list stays outside the repository. Written here, it would publish the names it guards.
+        terms = Path(os.environ["STOWAWAY_PRIVATE_TERMS"]).read_text(encoding="utf-8").split("\n")
+        for term in filter(None, map(str.strip, terms)):
+            for path, text in _published():
+                self.assertNotRegex(text, rf"(?i)(?<![a-z]){re.escape(term)}(?![a-z])", path.name)
 
     def test_team_blocks_have_one_wording(self) -> None:
         profile = json.loads((ROOT / "bot" / "profile.json").read_text(encoding="utf-8"))

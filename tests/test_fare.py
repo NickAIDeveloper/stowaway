@@ -135,6 +135,12 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fare.allocate_budget([Job("a", 1, 1), Job("a", 2, 1)], 5)
 
+    def test_a_budget_must_be_a_real_number(self) -> None:
+        for bad in (math.nan, math.inf, -math.inf):
+            for jobs, budget in (([Job("a", 1, 1)], bad), ([Job("a", bad, 1)], 5), ([Job("a", 1, bad)], 5), ([], bad)):
+                with self.assertRaises(ValueError):
+                    fare.allocate_budget(jobs, budget)
+
 
 class TokenTests(unittest.TestCase):
     def test_estimator_is_deterministic_and_total(self) -> None:

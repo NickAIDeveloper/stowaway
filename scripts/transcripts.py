@@ -234,7 +234,12 @@ def load(paths: Iterable[str | Path]) -> list[Session]:
     files: list[Path] = []
     for item in map(Path, paths):
         if item.is_dir():
-            files += sorted(p for p in item.rglob("*") if p.suffix in (".jsonl", ".json", ".md") and p.is_file())
+            # A link inside the folder could point at any file on the computer, so skip them all.
+            files += sorted(
+                p
+                for p in item.rglob("*")
+                if p.suffix in (".jsonl", ".json", ".md") and p.is_file() and not p.is_symlink()
+            )
         elif item.is_file():
             files.append(item)
         else:

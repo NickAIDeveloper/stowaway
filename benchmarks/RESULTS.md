@@ -56,15 +56,15 @@ The routine prompt is 1,343 tokens. On a warm cache the average input token cost
 
 ### Team
 
-59 sessions, 2,423,750 input tokens re-read before and 530,747 after.
+59 sessions, 2,423,750 input tokens re-read before and 530,837 after.
 
 | Fix | Extra saving |
 |---|---:|
-| raw-logs | $0.9118 |
+| raw-logs | $0.9119 |
 | duplicates | $0.2186 |
 | empty-wakes | $0.0686 |
 | prefix-busts | $0.0552 |
-| relay-bloat | $0.0074 |
+| relay-bloat | $0.0073 |
 | filler | $0.0068 |
 
 The builder bot looks like 18.0% of the cost when cost is charged to the reader, and 64.6% when its pasted logs are charged to it.
@@ -145,7 +145,7 @@ The routine prompt is 1,328 tokens. On a warm cache the average input token cost
 
 ### Team
 
-59 sessions, 2,315,392 input tokens re-read before and 507,733 after.
+59 sessions, 2,315,392 input tokens re-read before and 507,718 after.
 
 | Fix | Extra saving |
 |---|---:|
@@ -154,7 +154,7 @@ The routine prompt is 1,328 tokens. On a warm cache the average input token cost
 | empty-wakes | $0.0681 |
 | prefix-busts | $0.0550 |
 | filler | $0.0089 |
-| relay-bloat | $0.0074 |
+| relay-bloat | $0.0073 |
 
 The builder bot looks like 17.9% of the cost when cost is charged to the reader, and 64.4% when its pasted logs are charged to it.
 

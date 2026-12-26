@@ -1,7 +1,7 @@
-"""Collapse a noisy log to its evidence, and prove none of it went missing.
+"""Collapse a noisy log to its evidence, and return the raw log if any recognised evidence is lost.
 
-A failed game build can print thousands of lines to say eleven things. This module finds the
-eleven, keeps every place each one happened, and counts the rest.
+A failed game build can print thousands of lines to say eleven things. This module looks
+for the eleven, keeps every place each one happened, and counts the rest.
 
 Method
     1. Mask the variable parts of each line to get a template, as the Drain log parser does
@@ -17,11 +17,20 @@ different compressors ranged from none to all of it, and that no method kept mor
 two thirds of facts spread through prose. So this module refuses prose, treats the raw log as
 the default, and makes the digest earn its place.
 
-What the audit covers: file:line locations on error and warning lines, every
-word of four or more letters on those lines, diagnostic codes, quoted names on error lines,
-and exact error and warning counts. What it does not cover:
-informational lines, which are counted by template, and the frames of repeated stacks. The
-receipt gives the raw log's path and hash for both.
+Two detectors look for trouble. severity() here sorts lines into errors and warnings. alarm() in
+alarms.py is written separately and is broader. A line that only alarm() objects to is printed as
+a "check". The audit uses alarm() on its own to confirm that every line it objects to has a
+printed entry holding all of that line's long words, so it catches a slip in the patterns
+or the grouping here for any line that alarm() knows.
+
+What the audit covers, for each line that either detector recognises: file:line locations, words
+of four or more letters, diagnostic codes, quoted names on error lines, and exact counts. A failed
+result such as "BUILD FAILED" is printed once, at its last line, without a count.
+
+What it does not cover: a failure worded in a way neither detector knows; bare numbers, which are
+printed as a list or a range; other informational lines, which are counted by template; and the
+frames of repeated or very long stacks. Long random identifiers are masked. The receipt gives the
+raw log's path and hash for all of these.
 """
 
 from __future__ import annotations
@@ -33,9 +42,10 @@ from dataclasses import dataclass, field
 from typing import Final, Literal
 from collections.abc import Iterable
 
+from alarms import alarm
 from tokens import TokenCounter
 
-Severity = Literal["error", "warning"]
+Severity = Literal["error", "warning", "check"]
 
 # --- reading lines --------------------------------------------------------------------
 
@@ -49,7 +59,8 @@ _FILE: Final = (
     # Unity allows "Assets/My Scripts/Foo.cs". Accept spaces only in a folder name, only at the
     # start of a line, so that "unused variable x at src/a.cpp:12" keeps its message.
     rf"^\s*(?:[A-Za-z]:[\\/])?(?:[\w.@+~-]+[\\/]|[\w@+~-]+(?: [\w@+~-]+)+[\\/])+(?:[\w.@+~-]+\.)?{_NAME}"
-    rf"|(?:[A-Za-z]:[\\/]|[a-z]+://)?[\w.@+~/\\-]*?{_NAME}"
+    # The lookbehind starts each search at the front of a path, not once per letter of it.
+    rf"|(?<![\w.@+~/\\-])(?:[A-Za-z]:[\\/]|[a-z]{{1,12}}://)?[\w.@+~/\\-]*?{_NAME}"
 )
 # path(12,34)  path(12)  path:12:34  path:12  and Python's File "path", line 12
 _LOCATION: Final = re.compile(
@@ -57,16 +68,34 @@ _LOCATION: Final = re.compile(
     rf"|(?P<file>{_FILE})(?:\((?P<p1>\d+)(?:,\d+)*\)|:(?P<p2>\d+)(?::\d+)?)(?![\w.])"
 )
 _ERROR: Final = re.compile(
-    r"\b(?:fatal error|error|fatal|panic(?:ked)?|FAILED|FAIL|[A-Z]\w*(?:Error|Exception))\b"
-    r"|^E\s{2,}|\bTraceback \(most recent call last\)",
+    r"\b(?:errors?|fatal|fail(?:ed|ures?|s)?|panic(?:ked)?|exception|\w+(?:Error|Exception)|segfault"
+    r"|segmentation fault|bus error|core dumped|stack overflow|out of memory|SIG(?:SEGV|ABRT|BUS|ILL|FPE|KILL)"
+    r"|undefined (?:reference|symbols?)|unresolved external|multiple definition|ld returned|critical(?=\s?[:\]])"
+    r"|(?-i:CRITICAL|CRIT|EMERG|ALERT|ERR))\b"
+    r"|\bERR!|^E\s{2,}|\bTraceback \(most recent call last\)|\bld(?:\.\w{1,8})?: (?!warning)|\*\*\* \[|^not ok\b"
+    r"|\bexit(?:ed)?(?: with)?(?: code| status| value)?[ :=]{1,3}(?:-?0*[1-9]|0x0*[1-9a-f])"
+    r"|(?-i:^[EF]\d{4} \d\d:\d\d:\d\d|^[EF]/[\w.-]{1,80}\s*\(|^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+ [EF] )",
     re.IGNORECASE,
 )
-_WARNING: Final = re.compile(r"\b(?:warning|warn)\b", re.IGNORECASE)
-# "0 errors", "errors: 0", and "error-handler.ts" mention errors without being one.
-_NOT_A_PROBLEM: Final = re.compile(
-    r"\b(?:0|no) (?:errors?|warnings?|failed|failures?)\b|\b(?:errors?|warnings?|failed|failures?)\s*[:=]\s*0\b",
+_WARNING: Final = re.compile(
+    r"\b(?:warnings?|warn)\b"
+    r"|(?-i:^W\d{4} \d\d:\d\d:\d\d|^W/[\w.-]{1,80}\s*\(|^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+ W )",
     re.IGNORECASE,
 )
+# "0 errors" and "errors: 0" mention errors without being one. These words are taken out of a line
+# before it is judged, so they can never excuse an error that shares the line. "worker 0 failed" and
+# "connect failed: 0 bytes read" are failures and stay.
+_ZERO_COUNT: Final = re.compile(
+    r"(?<![\w.,])(?:0|no|zero|without) (?:(?:fatal|critical) )?"
+    r"(?:(?:errors|warnings|failures|exceptions)\b|(?:error|warning|failure)\(s\))"
+    r"|\b(?:no|zero|without) (?:error|warning|failure)\b"
+    r"|(?:^|[,;(|] ?|\b(?:with|and|passed|had|found) )0 (?:error|warning|failure|failed)\b"
+    r"|\b(?:errors|warnings|failures|exceptions|(?:error|warning|failure)\(s\)) ?[:=] ?0(?!\w|\.\d)"
+    r"|\b(?:error|warning|failure|failed) ?= ?0(?!\w|\.\d)"
+    r"|\b(?:failed|failure): ?0(?= ?(?:$|[,;|)\]]))",
+    re.IGNORECASE,
+)
+_FILE_NAME: Final = re.compile(r"[\w-]{0,80}\.[A-Za-z][A-Za-z0-9]{0,6}(?!\w)|[-/\\][\w.-]")  # error-page.tsx
 _CODE: Final = re.compile(r"\b(?:error|warning)\s*\[?((?:[A-Z]{1,6}\d{2,6}))\b", re.IGNORECASE)
 _FRAME: Final = re.compile(
     r"^\s+at\b|^\s*-->|^\s*\d*\s*\||^\s+File \"|^\s*\^+[\s~^]*$|^\s*#\d+\s|^\s*~+|^Caused by:|^\s+\.\.\. \d+ more"
@@ -78,7 +107,9 @@ _OUTCOME: Final = re.compile(
     r"|\b\d+ (?:passed|failed)\b",
     re.IGNORECASE,
 )
-_NAMED_ERROR: Final = re.compile(r"\b(?:error|warning)\b|\b[A-Z]\w*(?:Error|Exception)\b")
+_NAMED_ERROR: Final = re.compile(
+    r"\b(?i:error|warning|fatal|critical|panic|segmentation fault|core dumped)\b|\b[A-Z]\w*(?:Error|Exception)\b"
+)
 _VARIABLE: Final = re.compile(
     r"'[^'\n]{1,200}'|\"[^\"\n]{1,200}\"|`[^`\n]{1,200}`"  # quoted names
     r"|\b0x[0-9a-fA-F]+\b"
@@ -86,34 +117,50 @@ _VARIABLE: Final = re.compile(
     r"|\b(?=[0-9a-f]*\d)[0-9a-f]{16,64}\b"
     r"|(?<![\w.])-?\d+(?:\.\d+)*(?=(?:ms|s|m|h|%|[KMGT]i?B|fps|x)?(?![\w]))"
 )
+_LONG_LINE: Final = 2000  # characters
 _QUOTES: Final = ("'", '"', "`")
 _PATHLIKE: Final = re.compile(r"(?:[\w@.+-]+[/\\]){1,}[\w@.+-]+|\b[\w@+-]+\.[a-z][a-z0-9]{1,8}\b")
 
 
+def _last_draw(line: str) -> str:
+    """A carriage return redraws a line, so only the last draw counts, unless an earlier one was trouble."""
+    *earlier, last = line.rstrip("\r").split("\r")
+    return " ".join([*dict.fromkeys(draw.strip() for draw in earlier if alarm(draw)), last]).rstrip()
+
+
 def clean_lines(text: str) -> list[str]:
-    """Undo terminal effects. A carriage return redraws a line, so only the last draw counts."""
+    """Undo terminal effects."""
     lines = _ANSI.sub("", text).replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
         lines.pop()
-    return [line.rstrip("\r").rsplit("\r", 1)[-1].rstrip() for line in lines]
+    return [_last_draw(line) for line in lines]
+
+
+def _said(line: str) -> str:
+    """The message, without its clock and without counts of nothing."""
+    return _ZERO_COUNT.sub(" ", _CLOCK.sub("", line))
 
 
 def is_outcome(line: str) -> bool:
     """A summary such as "Build failed with 7 errors" reports problems. It is not another one."""
-    body = _CLOCK.sub("", line)
-    return bool(_OUTCOME.search(body)) and len(body) < 300 and not _NAMED_ERROR.search(body)
+    return len(line) < 300 and bool(_OUTCOME.search(_CLOCK.sub("", line))) and not _NAMED_ERROR.search(_said(line))
 
 
 def severity(line: str) -> Severity | None:
-    body = _CLOCK.sub("", line)
-    if _NOT_A_PROBLEM.search(body) or is_outcome(line):
+    """Error, warning, or neither, by pattern."""
+    if is_outcome(line):
         return None
-    problem, caution = _ERROR.search(body), _WARNING.search(body)
-    if problem and body[problem.end() : problem.end() + 1] in tuple("-_/\\."):
-        problem = None  # part of a file name such as error-page.tsx
+    body = _said(line)
+    problem = next((match for match in _ERROR.finditer(body) if not _FILE_NAME.match(body, match.end())), None)
+    caution = _WARNING.search(body)
     if caution and (not problem or caution.start() < problem.start()):
         return "warning"  # the leading word is the level: "warning: error callback unused"
     return "error" if problem else None
+
+
+def level_of(line: str) -> Severity | None:
+    """What to print a line as. A line the patterns pass but the word list doubts is a "check"."""
+    return severity(line) or ("check" if alarm(line) and not is_outcome(line) else None)
 
 
 def locations(line: str) -> list[tuple[str, int]]:
@@ -159,7 +206,7 @@ def is_log(lines: list[str]) -> bool:
             or _STEP.match(line)
             or is_outcome(line)
             or (severity(line) and locations(line))
-            or "Traceback (most recent call last)" in line
+            or _TRACEBACK in line
         )
 
     signs = sum(map(from_a_run, body))
@@ -186,6 +233,7 @@ class Problem:
     severity: Severity
     template: str
     first_line: int
+    headline: str
     count: int = 0
     numbers: list[tuple[str, ...]] = field(default_factory=list)
     variants: OrderedDict[tuple[str, ...], Variant] = field(default_factory=OrderedDict)
@@ -220,14 +268,14 @@ def _group(lines: list[str]) -> tuple[list[Problem], list[tuple[int, str]]]:
     index = 0
     while index < len(lines):
         line = lines[index]
-        level = severity(line)
+        level = level_of(line)
         if level is None:
             rest.append((index + 1, line))
             index += 1
             continue
         start, frames, headline = index, [], line
         index += 1
-        if "Traceback (most recent call last)" in line:
+        if _TRACEBACK in line:
             # Python prints the message last, after the stack.
             while index < len(lines) and (lines[index].startswith((" ", "\t")) or not lines[index]):
                 frames.append(lines[index])
@@ -236,12 +284,12 @@ def _group(lines: list[str]) -> tuple[list[Problem], list[tuple[int, str]]]:
                 headline = lines[index]
                 index += 1
         else:
-            while index < len(lines) and _FRAME.search(lines[index]) and severity(lines[index]) is None:
+            while index < len(lines) and _FRAME.search(lines[index]) and level_of(lines[index]) is None:
                 frames.append(lines[index])
                 index += 1
 
         shape, names, numbers = _template(headline)
-        problem = problems.setdefault((level, shape), Problem(level, shape.split("\0")[0], start + 1))
+        problem = problems.setdefault((level, shape), Problem(level, shape.split("\0")[0], start + 1, headline))
         problem.count += 1
         if numbers:
             problem.numbers.append(numbers)
@@ -298,13 +346,16 @@ def _footprint(problem: Problem) -> object:
 
 
 def _print_problem(problem: Problem, twin: Problem | None = None) -> list[str]:
-    out = [
-        f"{problem.severity} x{problem.count} first@L{problem.first_line}: {problem.template}{_number_note(problem)}"
-    ]
+    # Said once, a line needs no template. Printing it whole keeps its numbers in place.
+    once = _CLOCK.sub("", problem.headline).strip() if problem.count == 1 else ""
+    said = once or f"{problem.template}{_number_note(problem)}"
+    out = [f"{problem.severity} x{problem.count} first@L{problem.first_line}: {said}"]
     if twin is not None:
         # One shader fault is reported again for every graphics API, with the same places.
         return [*out, f"  same names and places as first@L{twin.first_line}"]
     for variant in problem.variants.values():
+        if once and all((path, n) in locations(once) for path, numbers in variant.places.items() for n in numbers):
+            continue
         label = " ".join(repr(name) if " " in name else name for name in variant.names)
         times = f" x{variant.count}" if len(problem.variants) > 1 and variant.count > 1 else ""
         where = _places(variant.places)
@@ -331,15 +382,85 @@ def read_places(digest_text: str) -> set[tuple[str, int]]:
     return found
 
 
+_TRACEBACK: Final = "Traceback (most recent call last)"
+_ENTRY: Final = re.compile(r"(?:error|warning|check) x(\d+) first@L(\d+): ")
+_TWIN: Final = re.compile(r"  same names and places as first@L(\d+)$")
+
+
+# Random identifiers are masked in a digest. The letters inside one are not words anybody wrote.
+_IDENTIFIER: Final = re.compile(
+    r"\b(?:0x[0-9a-fA-F]+|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|(?=[a-f]*\d)[0-9a-f]{16,64})\b"
+)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W\d]{4,}", text))
+
+
+def unprinted(raw_lines: list[str], digest_text: str) -> list[str]:
+    """Lines that alarm() objects to and the printed digest does not account for.
+
+    This asks alarms.py, never severity() or the groups, and reads only the printed text. Each
+    line needs one entry that holds all its long words, and the entries must count at least as
+    many problems as there are such lines.
+    """
+    entries: list[set[str]] = []
+    at_line: dict[str, set[str]] = {}
+    outcomes: set[str] = set()
+    shown = 0
+    current: set[str] | None = None
+    for line in digest_text.split("\n"):
+        if match := _ENTRY.match(line):
+            current = at_line[match[2]] = _words(line[match.end() :])
+            entries.append(current)
+            shown += int(match[1])
+        elif current is not None and line.startswith("  "):
+            twin = _TWIN.match(line)
+            current |= at_line.get(twin[1], set()) if twin else _words(line)
+        else:
+            current = None
+            if line.startswith("outcome L"):
+                outcomes.add(line.partition(": ")[2])
+    holders: dict[str, set[int]] = {}
+    for number, words in enumerate(entries):
+        for word in words:
+            holders.setdefault(word, set()).add(number)
+
+    needed: dict[frozenset[str], str] = {}
+    expected, in_stack = 0, False
+    for line in raw_lines:
+        if _TRACEBACK in line:
+            in_stack = True  # the message after the stack speaks for the whole traceback
+            continue
+        if in_stack and (not line or line.startswith((" ", "\t"))):
+            continue
+        body = _CLOCK.sub("", line)
+        if not in_stack and (not alarm(line) or body.strip() in outcomes):
+            continue
+        in_stack = False
+        expected += 1
+        needed.setdefault(
+            frozenset(_words(_LOCATION.sub(lambda m: f" {m['py'] or m['file']} ", _IDENTIFIER.sub(" ", body)))),
+            body.strip(),
+        )
+    missing = [
+        line
+        for words, line in needed.items()
+        if words and not set.intersection(*(holders.get(w, set()) for w in words))
+    ]
+    if shown < expected:
+        missing.append(f"{expected} suspicious lines, digest accounts for {shown}")
+    return missing
+
+
 def audit(raw_lines: list[str], digest_text: str) -> list[str]:
     """List the evidence in the raw log that a reader of the digest could not find."""
-    missing: list[str] = []
+    missing = unprinted(raw_lines, digest_text)
     printed = read_places(digest_text)
-    words = set(re.findall(r"[^\W\d]{4,}", digest_text))
     counts: Counter[str] = Counter()
     in_stack = False
     for line in raw_lines:
-        if "Traceback (most recent call last)" in line:
+        if _TRACEBACK in line:
             # One Python problem spans this header, a stack, and a final message. Count the
             # header here and check the message for facts without counting it again.
             counts["error"] += 1
@@ -347,16 +468,13 @@ def audit(raw_lines: list[str], digest_text: str) -> list[str]:
             continue
         if in_stack and (not line or line.startswith((" ", "\t"))):
             continue
-        level = "error" if in_stack else severity(line)
+        level = "error" if in_stack else level_of(line)
         if level is None:
             continue
         counts[level] += not in_stack
         in_stack = False
         missing += [f"{path}:{n}" for path, n in locations(line) if (path, n) not in printed]
         missing += [code for code in _CODE.findall(line) if code not in digest_text]
-        # Does every word of the message survive somewhere? This does not depend on the grouping
-        # rules, so it catches a bad pattern that swallows part of a message.
-        missing += [w for w in re.findall(r"[^\W\d]{4,}", _CLOCK.sub("", line)) if w not in words]
         if level == "error":
             body = _LOCATION.sub("", _CLOCK.sub("", line))
             missing += [
@@ -392,6 +510,13 @@ def distill_log(text: str, count: TokenCounter, *, source: str = "stdin", quiet_
     lines = clean_lines(text)
     if len(lines) < 8:
         return unchanged("too short to be worth a digest")
+    for number, line in enumerate(lines, 1):
+        if len(line) > _LONG_LINE:
+            # Minified code and encoded blobs. Keep them away from the patterns, which are written
+            # for lines a person could read.
+            if alarm(line):
+                return unchanged(f"line {number} reports trouble and is too long to digest safely")
+            lines[number - 1] = line[:_LONG_LINE]
     if not is_log(lines):
         return unchanged("does not look like the output of a run; folding it could lose facts")
     problems, rest = _group(lines)
@@ -418,12 +543,13 @@ def distill_log(text: str, count: TokenCounter, *, source: str = "stdin", quiet_
 
     sha = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
     out = [f"[log digest] {len(lines)} lines, sha256 {sha[:16]}, raw: {source}"]
-    kept_outcomes = list(outcomes.items())
-    if len(kept_outcomes) > 12:
-        out.append(f"outcomes: showing last 12 of {len(kept_outcomes)}")
-        kept_outcomes = kept_outcomes[-12:]
-    out += [f"outcome L{number}: {body}" for body, number in kept_outcomes]
-    for level in ("error", "warning"):
+    # Old good news can go. A failure is never dropped to save space.
+    good = [body for body in outcomes if not alarm(body)]
+    dropped = set(good[:-12])
+    if dropped:
+        out.append(f"outcomes: {len(dropped)} earlier ones without a failure are not shown")
+    out += [f"outcome L{number}: {body}" for body, number in outcomes.items() if body not in dropped]
+    for level in ("error", "warning", "check"):
         printed: list[tuple[object, Problem]] = []
         for problem in problems:
             if problem.severity == level:

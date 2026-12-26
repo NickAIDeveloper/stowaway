@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "benchmarks")]
 
 import tempfile  # noqa: E402
+import time  # noqa: E402
 import unittest  # noqa: E402
 
 import fixtures  # noqa: E402
@@ -123,6 +124,33 @@ class EngineTests(ProjectCase):
 
 
 class EdgeTests(ProjectCase):
+    def test_a_hostile_file_takes_no_time(self) -> None:
+        lines = {
+            "one long word": "[node " + "a" * 64_000 + "]",
+            "unclosed resource": "[node a=SubResource(" + " " * 64_000,
+            "unclosed quote": '[node instance=ExtResource("' + " " * 64_000,
+            "blank lines": "\n" * 64_000,
+            "declarations": "class A : " * 6_400,
+        }
+        for name, line in lines.items():
+            for suffix in ("tscn", "tres", "cs", "shader"):
+                with self.subTest(name=name, suffix=suffix):
+                    started = time.perf_counter()
+                    self.project({f"a.{suffix}": f"[gd_scene]\n{line}\n"}).slice([f"a.{suffix}"], 4000, COUNT)
+                    # The first took 59.2 s. It takes milliseconds now, so this allows for slow machines.
+                    self.assertLess(time.perf_counter() - started, 2)
+
+    def test_godot_attributes_in_both_styles(self) -> None:
+        for reference in ('ExtResource("1_abc")', "ExtResource( 1_abc )"):
+            graph = self.project(
+                {
+                    "a.tscn": '[gd_scene]\n[ext_resource type="PackedScene" path="res://b.tscn" id="1_abc"]\n'
+                    f'[node name="Root" type="Node2D"]\n[node name="My \\"B\\"" parent="." instance={reference}]\n',
+                    "b.tscn": '[gd_scene]\n[node name="B" type="Node2D"]\n',
+                }
+            )
+            self.assertIn("instance of b.tscn", graph.nodes["a.tscn"].outline)
+
     def test_binary_empty_and_broken_files_do_not_crash(self) -> None:
         graph = self.project(
             {
